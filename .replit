@@ -74,3 +74,6 @@ ensurePreviewReachable = "/status"
 [userenv.shared]
 EXPO_PUBLIC_SUPABASE_URL = "https://lyfznzntclgitarujlab.supabase.co"
 EXPO_PUBLIC_SUPABASE_ANON_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Imx5Znpuem50Y2xnaXRhcnVqbGFiIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NTE5MTM2OTgsImV4cCI6MjA2NzQ4OTY5OH0.UyUQzzKQ70p7RHw4TWHvUutMkGuo9VGZiGPdVZpVcs0"
+PG_HOST = "46.173.29.136"
+PG_DATABASE = "crm_analytics"
+PG_USER = "antigravity_agent"
