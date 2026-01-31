@@ -1,11 +1,42 @@
-import { createClient } from "@supabase/supabase-js";
+import { getApiUrl } from "./query-client";
 
-const supabaseUrl = process.env.EXPO_PUBLIC_SUPABASE_URL || "";
-const supabaseAnonKey = process.env.EXPO_PUBLIC_SUPABASE_ANON_KEY || "";
+export interface Region {
+  id: number;
+  name: string;
+}
 
-export const supabase = supabaseUrl && supabaseAnonKey 
-  ? createClient(supabaseUrl, supabaseAnonKey)
-  : null;
+export interface Territory {
+  id: number;
+  region_id: number;
+  name: string;
+}
+
+export interface ProductCategory {
+  id: number;
+  name: string;
+}
+
+export interface SalesFact {
+  date: string;
+  territory_id: number;
+  category_id: number;
+  amount_rub: number;
+}
+
+export interface SalesPlan {
+  period_month: string;
+  territory_id: number;
+  category_id: number;
+  plan_amount_rub: number;
+}
+
+export interface DashboardFilters {
+  startDate: Date;
+  endDate: Date;
+  regionId: number | null;
+  territoryIds: number[];
+  categoryIds: number[];
+}
 
 const DEMO_REGIONS: Region[] = [
   { id: 1, name: "Москва и МО" },
@@ -87,93 +118,39 @@ function generateDemoSalesPlan(filters: DashboardFilters): SalesPlan[] {
   return result;
 }
 
-export interface Region {
-  id: number;
-  name: string;
-}
-
-export interface Territory {
-  id: number;
-  region_id: number;
-  name: string;
-}
-
-export interface ProductCategory {
-  id: number;
-  name: string;
-}
-
-export interface SalesFact {
-  date: string;
-  territory_id: number;
-  category_id: number;
-  amount_rub: number;
-}
-
-export interface SalesPlan {
-  period_month: string;
-  territory_id: number;
-  category_id: number;
-  plan_amount_rub: number;
-}
-
-export interface DashboardFilters {
-  startDate: Date;
-  endDate: Date;
-  regionId: number | null;
-  territoryIds: number[];
-  categoryIds: number[];
+async function fetchFromApi<T>(endpoint: string): Promise<T> {
+  const baseUrl = getApiUrl();
+  const url = new URL(endpoint, baseUrl);
+  const response = await fetch(url.toString());
+  if (!response.ok) {
+    throw new Error(`API error: ${response.status}`);
+  }
+  return response.json();
 }
 
 export async function fetchRegions(): Promise<Region[]> {
-  if (!supabase) {
-    return DEMO_REGIONS;
-  }
-  
   try {
-    const { data, error } = await supabase
-      .from("regions")
-      .select("*")
-      .order("name");
-    if (error) {
-      console.log("Supabase regions error, using demo data:", error.message);
-      return DEMO_REGIONS;
-    }
+    const data = await fetchFromApi<Region[]>("/api/regions");
     return data && data.length > 0 ? data : DEMO_REGIONS;
   } catch (e) {
-    console.log("Failed to fetch regions, using demo data");
+    console.log("Failed to fetch regions, using demo data:", e);
     return DEMO_REGIONS;
   }
 }
 
 export async function fetchTerritories(regionId?: number | null): Promise<Territory[]> {
-  if (!supabase) {
-    const filtered = regionId 
-      ? DEMO_TERRITORIES.filter(t => t.region_id === regionId)
-      : DEMO_TERRITORIES;
-    return filtered;
-  }
-  
   try {
-    let query = supabase.from("territories").select("*").order("name");
-    if (regionId) {
-      query = query.eq("region_id", regionId);
-    }
-    const { data, error } = await query;
-    if (error) {
-      console.log("Supabase territories error, using demo data:", error.message);
-      const filtered = regionId 
-        ? DEMO_TERRITORIES.filter(t => t.region_id === regionId)
-        : DEMO_TERRITORIES;
-      return filtered;
-    }
+    const endpoint = regionId 
+      ? `/api/territories?region_id=${regionId}`
+      : "/api/territories";
+    const data = await fetchFromApi<Territory[]>(endpoint);
     if (data && data.length > 0) return data;
     const filtered = regionId 
       ? DEMO_TERRITORIES.filter(t => t.region_id === regionId)
       : DEMO_TERRITORIES;
     return filtered;
   } catch (e) {
-    console.log("Failed to fetch territories, using demo data");
+    console.log("Failed to fetch territories, using demo data:", e);
     const filtered = regionId 
       ? DEMO_TERRITORIES.filter(t => t.region_id === regionId)
       : DEMO_TERRITORIES;
@@ -182,87 +159,56 @@ export async function fetchTerritories(regionId?: number | null): Promise<Territ
 }
 
 export async function fetchCategories(): Promise<ProductCategory[]> {
-  if (!supabase) {
-    return DEMO_CATEGORIES;
-  }
-  
   try {
-    const { data, error } = await supabase
-      .from("product_categories")
-      .select("*")
-      .order("name");
-    if (error) {
-      console.log("Supabase categories error, using demo data:", error.message);
-      return DEMO_CATEGORIES;
-    }
+    const data = await fetchFromApi<ProductCategory[]>("/api/categories");
     return data && data.length > 0 ? data : DEMO_CATEGORIES;
   } catch (e) {
-    console.log("Failed to fetch categories, using demo data");
+    console.log("Failed to fetch categories, using demo data:", e);
     return DEMO_CATEGORIES;
   }
 }
 
 export async function fetchSalesFact(filters: DashboardFilters): Promise<SalesFact[]> {
-  if (!supabase) {
-    return generateDemoSalesFact(filters);
-  }
-  
   try {
-    let query = supabase
-      .from("sales_fact")
-      .select("*")
-      .gte("date", filters.startDate.toISOString().split("T")[0])
-      .lte("date", filters.endDate.toISOString().split("T")[0]);
-
+    const params = new URLSearchParams();
+    params.set("start_date", filters.startDate.toISOString().split("T")[0]);
+    params.set("end_date", filters.endDate.toISOString().split("T")[0]);
+    
     if (filters.territoryIds.length > 0) {
-      query = query.in("territory_id", filters.territoryIds);
+      params.set("territory_ids", filters.territoryIds.join(","));
     }
     if (filters.categoryIds.length > 0) {
-      query = query.in("category_id", filters.categoryIds);
+      params.set("category_ids", filters.categoryIds.join(","));
     }
 
-    const { data, error } = await query;
-    if (error) {
-      console.log("Supabase sales_fact error, using demo data:", error.message);
-      return generateDemoSalesFact(filters);
-    }
+    const data = await fetchFromApi<SalesFact[]>(`/api/sales-fact?${params.toString()}`);
     return data && data.length > 0 ? data : generateDemoSalesFact(filters);
   } catch (e) {
-    console.log("Failed to fetch sales fact, using demo data");
+    console.log("Failed to fetch sales fact, using demo data:", e);
     return generateDemoSalesFact(filters);
   }
 }
 
 export async function fetchSalesPlan(filters: DashboardFilters): Promise<SalesPlan[]> {
-  if (!supabase) {
-    return generateDemoSalesPlan(filters);
-  }
-  
   try {
     const startMonth = new Date(filters.startDate.getFullYear(), filters.startDate.getMonth(), 1);
     const endMonth = new Date(filters.endDate.getFullYear(), filters.endDate.getMonth(), 1);
-
-    let query = supabase
-      .from("sales_plan")
-      .select("*")
-      .gte("period_month", startMonth.toISOString().split("T")[0])
-      .lte("period_month", endMonth.toISOString().split("T")[0]);
-
+    
+    const params = new URLSearchParams();
+    params.set("start_month", startMonth.toISOString().split("T")[0]);
+    params.set("end_month", endMonth.toISOString().split("T")[0]);
+    
     if (filters.territoryIds.length > 0) {
-      query = query.in("territory_id", filters.territoryIds);
+      params.set("territory_ids", filters.territoryIds.join(","));
     }
     if (filters.categoryIds.length > 0) {
-      query = query.in("category_id", filters.categoryIds);
+      params.set("category_ids", filters.categoryIds.join(","));
     }
 
-    const { data, error } = await query;
-    if (error) {
-      console.log("Supabase sales_plan error, using demo data:", error.message);
-      return generateDemoSalesPlan(filters);
-    }
+    const data = await fetchFromApi<SalesPlan[]>(`/api/sales-plan?${params.toString()}`);
     return data && data.length > 0 ? data : generateDemoSalesPlan(filters);
   } catch (e) {
-    console.log("Failed to fetch sales plan, using demo data");
+    console.log("Failed to fetch sales plan, using demo data:", e);
     return generateDemoSalesPlan(filters);
   }
 }
