@@ -201,7 +201,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
         LEFT JOIN raw.teams t ON u.team_id = t.id
         INNER JOIN mart.territory_teams_mapping ttm ON t.name = ttm.team_name
         WHERE ps.deleted = false
-          AND o.sales_stage IN ('4', '5', '6')
+          AND o.sales_stage = 'Closed Won'
       `;
       const params: any[] = [];
       let paramIndex = 1;
@@ -266,7 +266,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
         LEFT JOIN raw.teams t ON u.team_id = t.id
         INNER JOIN mart.territory_teams_mapping ttm ON t.name = ttm.team_name
         WHERE ps.deleted = false
-          AND o.sales_stage IN ('4', '5', '6')
+          AND o.sales_stage = 'Closed Won'
       `;
       const params: any[] = [];
       let paramIndex = 1;
@@ -459,7 +459,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
         LEFT JOIN raw.teams t ON u.team_id = t.id
         INNER JOIN mart.territory_teams_mapping ttm ON t.name = ttm.team_name
         WHERE ps.deleted = false
-          AND o.sales_stage IN ('4', '5', '6')
+          AND o.sales_stage = 'Closed Won'
       `;
       const params: any[] = [];
       let paramIndex = 1;
