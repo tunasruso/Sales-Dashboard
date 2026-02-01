@@ -21,6 +21,8 @@ export interface SalesFact {
   territory_id: number;
   category_id: number;
   amount_rub: number;
+  region?: string;
+  product?: string;
 }
 
 export interface SalesPlan {
@@ -36,6 +38,8 @@ export interface DashboardFilters {
   regionId: number | null;
   territoryIds: number[];
   categoryIds: number[];
+  selectedRegions?: string[];
+  selectedCategories?: string[];
 }
 
 const DEMO_REGIONS: Region[] = [
@@ -174,11 +178,11 @@ export async function fetchSalesFact(filters: DashboardFilters): Promise<SalesFa
     params.set("start_date", filters.startDate.toISOString().split("T")[0]);
     params.set("end_date", filters.endDate.toISOString().split("T")[0]);
     
-    if (filters.territoryIds.length > 0) {
-      params.set("territory_ids", filters.territoryIds.join(","));
+    if (filters.selectedRegions && filters.selectedRegions.length > 0) {
+      params.set("regions", filters.selectedRegions.join(","));
     }
-    if (filters.categoryIds.length > 0) {
-      params.set("category_ids", filters.categoryIds.join(","));
+    if (filters.selectedCategories && filters.selectedCategories.length > 0) {
+      params.set("categories", filters.selectedCategories.join(","));
     }
 
     const data = await fetchFromApi<SalesFact[]>(`/api/sales-fact?${params.toString()}`);
@@ -197,19 +201,79 @@ export async function fetchSalesPlan(filters: DashboardFilters): Promise<SalesPl
     const params = new URLSearchParams();
     params.set("start_month", startMonth.toISOString().split("T")[0]);
     params.set("end_month", endMonth.toISOString().split("T")[0]);
-    
-    if (filters.territoryIds.length > 0) {
-      params.set("territory_ids", filters.territoryIds.join(","));
-    }
-    if (filters.categoryIds.length > 0) {
-      params.set("category_ids", filters.categoryIds.join(","));
-    }
 
     const data = await fetchFromApi<SalesPlan[]>(`/api/sales-plan?${params.toString()}`);
     return data && data.length > 0 ? data : generateDemoSalesPlan(filters);
   } catch (e) {
     console.log("Failed to fetch sales plan, using demo data:", e);
     return generateDemoSalesPlan(filters);
+  }
+}
+
+export interface DailySales {
+  date: string;
+  amount: number;
+}
+
+export interface SalesByCategory {
+  name: string;
+  amount: number;
+}
+
+export async function fetchDailySales(filters: DashboardFilters): Promise<DailySales[]> {
+  try {
+    const params = new URLSearchParams();
+    params.set("start_date", filters.startDate.toISOString().split("T")[0]);
+    params.set("end_date", filters.endDate.toISOString().split("T")[0]);
+    
+    if (filters.selectedRegions && filters.selectedRegions.length > 0) {
+      params.set("regions", filters.selectedRegions.join(","));
+    }
+    if (filters.selectedCategories && filters.selectedCategories.length > 0) {
+      params.set("categories", filters.selectedCategories.join(","));
+    }
+
+    const data = await fetchFromApi<DailySales[]>(`/api/sales-daily?${params.toString()}`);
+    return data;
+  } catch (e) {
+    console.log("Failed to fetch daily sales:", e);
+    return [];
+  }
+}
+
+export async function fetchSalesByRegion(filters: DashboardFilters): Promise<SalesByCategory[]> {
+  try {
+    const params = new URLSearchParams();
+    params.set("start_date", filters.startDate.toISOString().split("T")[0]);
+    params.set("end_date", filters.endDate.toISOString().split("T")[0]);
+    
+    if (filters.selectedCategories && filters.selectedCategories.length > 0) {
+      params.set("categories", filters.selectedCategories.join(","));
+    }
+
+    const data = await fetchFromApi<SalesByCategory[]>(`/api/sales-by-region?${params.toString()}`);
+    return data;
+  } catch (e) {
+    console.log("Failed to fetch sales by region:", e);
+    return [];
+  }
+}
+
+export async function fetchSalesByProduct(filters: DashboardFilters): Promise<SalesByCategory[]> {
+  try {
+    const params = new URLSearchParams();
+    params.set("start_date", filters.startDate.toISOString().split("T")[0]);
+    params.set("end_date", filters.endDate.toISOString().split("T")[0]);
+    
+    if (filters.selectedRegions && filters.selectedRegions.length > 0) {
+      params.set("regions", filters.selectedRegions.join(","));
+    }
+
+    const data = await fetchFromApi<SalesByCategory[]>(`/api/sales-by-product?${params.toString()}`);
+    return data;
+  } catch (e) {
+    console.log("Failed to fetch sales by product:", e);
+    return [];
   }
 }
 
