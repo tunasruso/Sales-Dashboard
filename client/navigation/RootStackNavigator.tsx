@@ -1,6 +1,8 @@
 import React from "react";
-import { View, ActivityIndicator, StyleSheet } from "react-native";
+import { View, ActivityIndicator, StyleSheet, Pressable } from "react-native";
 import { createNativeStackNavigator } from "@react-navigation/native-stack";
+import { HeaderButton } from "@react-navigation/elements";
+import { Feather } from "@expo/vector-icons";
 import DashboardScreen from "@/screens/DashboardScreen";
 import LoginScreen from "@/screens/LoginScreen";
 import { HeaderTitle } from "@/components/HeaderTitle";
@@ -14,6 +16,18 @@ export type RootStackParamList = {
 };
 
 const Stack = createNativeStackNavigator<RootStackParamList>();
+
+function LogoutButton() {
+  const { logout } = useAuth();
+  return (
+    <HeaderButton
+      onPress={logout}
+      accessibilityLabel="Выйти"
+    >
+      <Feather name="log-out" size={22} color={Colors.light.primary} />
+    </HeaderButton>
+  );
+}
 
 export default function RootStackNavigator() {
   const screenOptions = useScreenOptions();
@@ -35,6 +49,7 @@ export default function RootStackNavigator() {
           component={DashboardScreen}
           options={{
             headerTitle: () => <HeaderTitle title="ЛидерТекс" />,
+            headerRight: () => <LogoutButton />,
           }}
         />
       ) : (
