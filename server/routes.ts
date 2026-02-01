@@ -5,6 +5,80 @@ import { query, testConnection } from "./db";
 export async function registerRoutes(app: Express): Promise<Server> {
   await testConnection();
 
+  // Debug: Check category mapping and sales sources
+  app.get("/api/debug/category-check", async (req, res) => {
+    try {
+      const { category, region } = req.query;
+      const cat = category || 'Перчатки';
+      const reg = region || 'Москва';
+      
+      // Check how many products are in sku_category_mapping for this category
+      const skuMappingCount = await query<{ cnt: string }>(
+        `SELECT COUNT(DISTINCT product_id) as cnt FROM mart.sku_category_mapping WHERE category_name = $1`,
+        [cat]
+      );
+      
+      // Check how many unique products sold in this region for this category
+      const soldProductsCount = await query<{ cnt: string }>(
+        `SELECT COUNT(DISTINCT p.id) as cnt
+         FROM raw.productsale ps
+         LEFT JOIN raw.product p ON ps.product_id = p.id
+         LEFT JOIN mart.sku_category_mapping scm ON p.id = scm.product_id
+         LEFT JOIN raw.opportunities o ON ps.opportunity_id = o.id
+         LEFT JOIN raw.users u ON o.assigned_user_id = u.id
+         LEFT JOIN raw.teams t ON u.team_id = t.id
+         INNER JOIN mart.territory_teams_mapping ttm ON t.name = ttm.team_name
+         WHERE ps.deleted = false 
+           AND ps.date_entered >= '2026-01-01' 
+           AND ps.date_entered <= '2026-01-31'
+           AND ttm.region = $1
+           AND scm.category_name = $2`,
+        [reg, cat]
+      );
+      
+      // Check total ALL categories for this region (to compare)
+      const allCategoriesTotal = await query<{ category_name: string; total: string }>(
+        `SELECT scm.category_name, SUM(ps.amount) as total
+         FROM raw.productsale ps
+         LEFT JOIN raw.product p ON ps.product_id = p.id
+         LEFT JOIN mart.sku_category_mapping scm ON p.id = scm.product_id
+         LEFT JOIN raw.opportunities o ON ps.opportunity_id = o.id
+         LEFT JOIN raw.users u ON o.assigned_user_id = u.id
+         LEFT JOIN raw.teams t ON u.team_id = t.id
+         INNER JOIN mart.territory_teams_mapping ttm ON t.name = ttm.team_name
+         WHERE ps.deleted = false 
+           AND ps.date_entered >= '2026-01-01' 
+           AND ps.date_entered <= '2026-01-31'
+           AND ttm.region = $1
+         GROUP BY scm.category_name
+         ORDER BY total DESC`,
+        [reg]
+      );
+      
+      // Check plans for this region
+      const plansByCategory = await query<{ product_group: string; plan: string }>(
+        `SELECT ep.product_group, SUM(ep.plan_value) as plan
+         FROM mart.excel_plans_territories ep
+         INNER JOIN (SELECT DISTINCT territory, region FROM mart.territory_teams_mapping) ttm 
+           ON ep.territory = ttm.territory AND UPPER(ep.region) = UPPER(ttm.region)
+         WHERE ep.year = 2026 AND ep.month = 1 AND ep.metric_type = 'revenue'
+           AND UPPER(ep.region) = UPPER($1)
+         GROUP BY ep.product_group
+         ORDER BY plan DESC`,
+        [reg]
+      );
+      
+      res.json({
+        skuMappingProductCount: Number(skuMappingCount[0]?.cnt || 0),
+        soldProductsInRegion: Number(soldProductsCount[0]?.cnt || 0),
+        factByCategory: allCategoriesTotal,
+        planByCategory: plansByCategory
+      });
+    } catch (error: any) {
+      res.status(500).json({ error: error.message });
+    }
+  });
+
   // Get unique regions from territory mapping
   app.get("/api/regions", async (req, res) => {
     try {
