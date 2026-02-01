@@ -5,129 +5,67 @@ import { query, testConnection } from "./db";
 export async function registerRoutes(app: Express): Promise<Server> {
   await testConnection();
 
-  // Debug: Check table columns and data
+  // Debug: Check opportunities_audit table and test correct query
   app.get("/api/debug/category-check", async (req, res) => {
     try {
-      const { category, region } = req.query;
-      const cat = category || 'Перчатки';
+      const { region, start_date, end_date } = req.query;
       const reg = region || 'Москва';
+      const startDt = start_date || '2026-01-01';
+      const endDt = end_date || '2026-01-31';
       
-      // Check productsale columns
-      const psColumns = await query<{ column_name: string; data_type: string }>(
-        `SELECT column_name, data_type 
-         FROM information_schema.columns 
-         WHERE table_schema = 'raw' AND table_name = 'productsale'
-         ORDER BY ordinal_position`
+      // Check if opportunities_audit table exists
+      const auditTableExists = await query<{ cnt: string }>(
+        `SELECT COUNT(*) as cnt FROM information_schema.tables 
+         WHERE table_schema = 'raw' AND table_name = 'opportunities_audit'`
       );
       
-      // Check opportunities columns
-      const oppColumns = await query<{ column_name: string; data_type: string }>(
-        `SELECT column_name, data_type 
-         FROM information_schema.columns 
-         WHERE table_schema = 'raw' AND table_name = 'opportunities'
-         ORDER BY ordinal_position`
-      );
+      // Check opportunities_audit columns if exists
+      let auditColumns: string[] = [];
+      let sampleAudit: any = null;
+      if (Number(auditTableExists[0]?.cnt) > 0) {
+        const cols = await query<{ column_name: string }>(
+          `SELECT column_name FROM information_schema.columns 
+           WHERE table_schema = 'raw' AND table_name = 'opportunities_audit'
+           ORDER BY ordinal_position`
+        );
+        auditColumns = cols.map(c => c.column_name);
+        
+        const sample = await query<any>(
+          `SELECT * FROM raw.opportunities_audit 
+           WHERE after_value_string = 'Shipment expectation' 
+           LIMIT 1`
+        );
+        sampleAudit = sample[0];
+      }
       
-      // Sample productsale record
-      const samplePS = await query<any>(
-        `SELECT * FROM raw.productsale LIMIT 1`
-      );
-      
-      // Sample opportunity record  
-      const sampleOpp = await query<any>(
-        `SELECT * FROM raw.opportunities WHERE sales_stage = 'Closed Won' LIMIT 1`
-      );
-      
-      // Check how many products are in sku_category_mapping for this category
-      const skuMappingCount = await query<{ cnt: string }>(
-        `SELECT COUNT(DISTINCT product_id) as cnt FROM mart.sku_category_mapping WHERE category_name = $1`,
-        [cat]
-      );
-      
-      // Check how many unique products sold in this region for this category
-      const soldProductsCount = await query<{ cnt: string }>(
-        `SELECT COUNT(DISTINCT p.id) as cnt
-         FROM raw.productsale ps
-         LEFT JOIN raw.product p ON ps.product_id = p.id
+      // Test the CORRECT query using opportunities_audit
+      // This matches the PHP query logic
+      const correctFactQuery = await query<{ category_name: string; total_amount: string; cnt: string }>(
+        `SELECT scm.category_name, SUM(ps.amount) as total_amount, COUNT(*) as cnt
+         FROM raw.opportunities o
+         INNER JOIN raw.productsale ps ON ps.opportunity_id = o.id
+         INNER JOIN raw.product p ON ps.product_id = p.id
          LEFT JOIN mart.sku_category_mapping scm ON p.id = scm.product_id
-         LEFT JOIN raw.opportunities o ON ps.opportunity_id = o.id
          LEFT JOIN raw.users u ON o.assigned_user_id = u.id
          LEFT JOIN raw.teams t ON u.team_id = t.id
          INNER JOIN mart.territory_teams_mapping ttm ON t.name = ttm.team_name
-         WHERE ps.deleted = false 
-           AND ps.date_entered >= '2026-01-01' 
-           AND ps.date_entered <= '2026-01-31'
+         WHERE ps.deleted = false
+           AND o.deleted = false
            AND ttm.region = $1
-           AND scm.category_name = $2`,
-        [reg, cat]
-      );
-      
-      // Check total ALL categories for this region (to compare) - check sales_stage values
-      const salesStageCheck = await query<{ sales_stage: string; cnt: string; total: string }>(
-        `SELECT o.sales_stage, COUNT(*) as cnt, SUM(ps.amount) as total
-         FROM raw.productsale ps
-         LEFT JOIN raw.product p ON ps.product_id = p.id
-         LEFT JOIN mart.sku_category_mapping scm ON p.id = scm.product_id
-         INNER JOIN raw.opportunities o ON ps.opportunity_id = o.id
-         LEFT JOIN raw.users u ON o.assigned_user_id = u.id
-         LEFT JOIN raw.teams t ON u.team_id = t.id
-         INNER JOIN mart.territory_teams_mapping ttm ON t.name = ttm.team_name
-         WHERE ps.deleted = false 
-           AND ps.date_entered >= '2026-01-01' 
-           AND ps.date_entered <= '2026-01-31'
-           AND ttm.region = $1
-         GROUP BY o.sales_stage
-         ORDER BY o.sales_stage`,
-        [reg]
-      );
-      
-      // Get distinct sales_stage values
-      const allSalesStages = await query<{ sales_stage: string }>(
-        `SELECT DISTINCT o.sales_stage FROM raw.opportunities o LIMIT 20`
-      );
-      
-      // Get distinct opportunity_type values
-      const allOppTypes = await query<{ opportunity_type: string }>(
-        `SELECT DISTINCT o.opportunity_type FROM raw.opportunities o WHERE o.opportunity_type IS NOT NULL`
-      );
-      
-      // Check by opportunity_type for Closed Won
-      const salesByOppType = await query<{ opportunity_type: string; cnt: string; total: string }>(
-        `SELECT o.opportunity_type, COUNT(*) as cnt, SUM(ps.amount) as total
-         FROM raw.productsale ps
-         INNER JOIN raw.opportunities o ON ps.opportunity_id = o.id
-         LEFT JOIN raw.users u ON o.assigned_user_id = u.id
-         LEFT JOIN raw.teams t ON u.team_id = t.id
-         INNER JOIN mart.territory_teams_mapping ttm ON t.name = ttm.team_name
-         WHERE ps.deleted = false 
-           AND ps.date_entered >= '2026-01-01' 
-           AND ps.date_entered <= '2026-01-31'
-           AND ttm.region = $1
-           AND o.sales_stage = 'Closed Won'
-         GROUP BY o.opportunity_type
-         ORDER BY total DESC`,
-        [reg]
-      );
-      
-      const allCategoriesTotal = await query<{ category_name: string; total: string }>(
-        `SELECT scm.category_name, SUM(ps.amount) as total
-         FROM raw.productsale ps
-         LEFT JOIN raw.product p ON ps.product_id = p.id
-         LEFT JOIN mart.sku_category_mapping scm ON p.id = scm.product_id
-         INNER JOIN raw.opportunities o ON ps.opportunity_id = o.id
-         LEFT JOIN raw.users u ON o.assigned_user_id = u.id
-         LEFT JOIN raw.teams t ON u.team_id = t.id
-         INNER JOIN mart.territory_teams_mapping ttm ON t.name = ttm.team_name
-         WHERE ps.deleted = false 
-           AND ps.date_entered >= '2026-01-01' 
-           AND ps.date_entered <= '2026-01-31'
-           AND ttm.region = $1
+           AND o.sales_stage IN ('Shipment expectation', 'Order send', 'Closed Won')
+           AND o.id IN (
+             SELECT parent_id 
+             FROM raw.opportunities_audit 
+             WHERE after_value_string = 'Shipment expectation'
+               AND date_created >= $2
+               AND date_created <= $3
+           )
          GROUP BY scm.category_name
-         ORDER BY total DESC`,
-        [reg]
+         ORDER BY total_amount DESC`,
+        [reg, startDt, endDt]
       );
       
-      // Check plans for this region
+      // Check plans for comparison
       const plansByCategory = await query<{ product_group: string; plan: string }>(
         `SELECT ep.product_group, SUM(ep.plan_value) as plan
          FROM mart.excel_plans_territories ep
@@ -141,17 +79,10 @@ export async function registerRoutes(app: Express): Promise<Server> {
       );
       
       res.json({
-        psColumns: psColumns.map(c => c.column_name),
-        oppColumns: oppColumns.map(c => c.column_name),
-        samplePS: samplePS[0],
-        sampleOpp: sampleOpp[0],
-        allOppTypes: allOppTypes.map(o => o.opportunity_type),
-        salesByOppType,
-        skuMappingProductCount: Number(skuMappingCount[0]?.cnt || 0),
-        soldProductsInRegion: Number(soldProductsCount[0]?.cnt || 0),
-        allSalesStages: allSalesStages.map(s => s.sales_stage),
-        salesByStage: salesStageCheck,
-        factByCategory: allCategoriesTotal,
+        auditTableExists: Number(auditTableExists[0]?.cnt) > 0,
+        auditColumns,
+        sampleAudit,
+        correctFactByCategory: correctFactQuery,
         planByCategory: plansByCategory
       });
     } catch (error: any) {
@@ -305,35 +236,54 @@ export async function registerRoutes(app: Express): Promise<Server> {
   });
 
   // Aggregated summary for dashboard metrics
-  // Only count sales with sales_stage 4-6 in opportunities (completed deals)
+  // Uses opportunities_audit to find deals that reached 'Shipment expectation' in period
   app.get("/api/sales-summary", async (req, res) => {
     try {
       const { start_date, end_date, regions, territories, categories } = req.query;
       
+      // Base query uses opportunities_audit for date filtering
+      // Only counts deals that reached 'Shipment expectation' status during the period
       let sql = `
         SELECT 
           COALESCE(SUM(ps.amount), 0) as total_fact
-        FROM raw.productsale ps
-        LEFT JOIN raw.product p ON ps.product_id = p.id
+        FROM raw.opportunities o
+        INNER JOIN raw.productsale ps ON ps.opportunity_id = o.id
+        INNER JOIN raw.product p ON ps.product_id = p.id
         LEFT JOIN mart.sku_category_mapping scm ON p.id = scm.product_id
-        INNER JOIN raw.opportunities o ON ps.opportunity_id = o.id
         LEFT JOIN raw.users u ON o.assigned_user_id = u.id
         LEFT JOIN raw.teams t ON u.team_id = t.id
         INNER JOIN mart.territory_teams_mapping ttm ON t.name = ttm.team_name
         WHERE ps.deleted = false
-          AND o.sales_stage = 'Closed Won'
+          AND o.deleted = false
+          AND o.sales_stage IN ('Shipment expectation', 'Order send', 'Closed Won')
       `;
       const params: any[] = [];
       let paramIndex = 1;
 
-      if (start_date) {
-        sql += ` AND ps.date_entered >= $${paramIndex}`;
+      // Date filter uses opportunities_audit subquery
+      if (start_date && end_date) {
+        sql += ` AND o.id IN (
+          SELECT parent_id FROM raw.opportunities_audit 
+          WHERE after_value_string = 'Shipment expectation'
+            AND date_created >= $${paramIndex}
+            AND date_created <= $${paramIndex + 1}
+        )`;
+        params.push(start_date, end_date);
+        paramIndex += 2;
+      } else if (start_date) {
+        sql += ` AND o.id IN (
+          SELECT parent_id FROM raw.opportunities_audit 
+          WHERE after_value_string = 'Shipment expectation'
+            AND date_created >= $${paramIndex}
+        )`;
         params.push(start_date);
         paramIndex++;
-      }
-
-      if (end_date) {
-        sql += ` AND ps.date_entered <= $${paramIndex}`;
+      } else if (end_date) {
+        sql += ` AND o.id IN (
+          SELECT parent_id FROM raw.opportunities_audit 
+          WHERE after_value_string = 'Shipment expectation'
+            AND date_created <= $${paramIndex}
+        )`;
         params.push(end_date);
         paramIndex++;
       }
@@ -497,36 +447,41 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
-  // Daily sales for line chart (only completed deals: sales_stage 4-6)
+  // Daily sales for line chart 
+  // Uses opportunities_audit to find deals by date when they reached 'Shipment expectation'
   app.get("/api/sales-daily", async (req, res) => {
     try {
       const { start_date, end_date, regions, territories, categories } = req.query;
       
+      // Group by audit date (when deal reached Shipment expectation)
       let sql = `
         SELECT 
-          ps.date_entered::date AS date,
+          oa.date_created::date AS date,
           SUM(ps.amount) as daily_amount
-        FROM raw.productsale ps
-        LEFT JOIN raw.product p ON ps.product_id = p.id
+        FROM raw.opportunities o
+        INNER JOIN raw.productsale ps ON ps.opportunity_id = o.id
+        INNER JOIN raw.product p ON ps.product_id = p.id
         LEFT JOIN mart.sku_category_mapping scm ON p.id = scm.product_id
-        INNER JOIN raw.opportunities o ON ps.opportunity_id = o.id
         LEFT JOIN raw.users u ON o.assigned_user_id = u.id
         LEFT JOIN raw.teams t ON u.team_id = t.id
         INNER JOIN mart.territory_teams_mapping ttm ON t.name = ttm.team_name
+        INNER JOIN raw.opportunities_audit oa ON oa.parent_id = o.id 
+          AND oa.after_value_string = 'Shipment expectation'
         WHERE ps.deleted = false
-          AND o.sales_stage = 'Closed Won'
+          AND o.deleted = false
+          AND o.sales_stage IN ('Shipment expectation', 'Order send', 'Closed Won')
       `;
       const params: any[] = [];
       let paramIndex = 1;
 
       if (start_date) {
-        sql += ` AND ps.date_entered >= $${paramIndex}`;
+        sql += ` AND oa.date_created >= $${paramIndex}`;
         params.push(start_date);
         paramIndex++;
       }
 
       if (end_date) {
-        sql += ` AND ps.date_entered <= $${paramIndex}`;
+        sql += ` AND oa.date_created <= $${paramIndex}`;
         params.push(end_date);
         paramIndex++;
       }
@@ -552,7 +507,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
         paramIndex++;
       }
 
-      sql += " GROUP BY ps.date_entered::date ORDER BY date";
+      sql += " GROUP BY oa.date_created::date ORDER BY date";
 
       const result = await query<{ date: string; daily_amount: string }>(sql, params);
       
@@ -566,7 +521,8 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
-  // Sales by region for pie chart (only completed deals: sales_stage 4-6)
+  // Sales by region for pie chart
+  // Uses opportunities_audit for date filtering
   app.get("/api/sales-by-region", async (req, res) => {
     try {
       const { start_date, end_date, categories } = req.query;
@@ -575,29 +531,30 @@ export async function registerRoutes(app: Express): Promise<Server> {
         SELECT 
           ttm.region AS name,
           SUM(ps.amount) as total_amount
-        FROM raw.productsale ps
-        LEFT JOIN raw.product p ON ps.product_id = p.id
+        FROM raw.opportunities o
+        INNER JOIN raw.productsale ps ON ps.opportunity_id = o.id
+        INNER JOIN raw.product p ON ps.product_id = p.id
         LEFT JOIN mart.sku_category_mapping scm ON p.id = scm.product_id
-        INNER JOIN raw.opportunities o ON ps.opportunity_id = o.id
         LEFT JOIN raw.users u ON o.assigned_user_id = u.id
         LEFT JOIN raw.teams t ON u.team_id = t.id
         INNER JOIN mart.territory_teams_mapping ttm ON t.name = ttm.team_name
         WHERE ps.deleted = false AND ttm.region IS NOT NULL
-          AND o.sales_stage IN ('4', '5', '6')
+          AND o.deleted = false
+          AND o.sales_stage IN ('Shipment expectation', 'Order send', 'Closed Won')
       `;
       const params: any[] = [];
       let paramIndex = 1;
 
-      if (start_date) {
-        sql += ` AND ps.date_entered >= $${paramIndex}`;
-        params.push(start_date);
-        paramIndex++;
-      }
-
-      if (end_date) {
-        sql += ` AND ps.date_entered <= $${paramIndex}`;
-        params.push(end_date);
-        paramIndex++;
+      // Date filter via opportunities_audit
+      if (start_date && end_date) {
+        sql += ` AND o.id IN (
+          SELECT parent_id FROM raw.opportunities_audit 
+          WHERE after_value_string = 'Shipment expectation'
+            AND date_created >= $${paramIndex}
+            AND date_created <= $${paramIndex + 1}
+        )`;
+        params.push(start_date, end_date);
+        paramIndex += 2;
       }
 
       if (categories) {
@@ -621,7 +578,8 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
-  // Sales by territory for bar chart (only completed deals: sales_stage 4-6)
+  // Sales by territory for bar chart
+  // Uses opportunities_audit for date filtering
   app.get("/api/sales-by-territory", async (req, res) => {
     try {
       const { start_date, end_date, regions, categories } = req.query;
@@ -630,29 +588,30 @@ export async function registerRoutes(app: Express): Promise<Server> {
         SELECT 
           ttm.territory AS name,
           SUM(ps.amount) as total_amount
-        FROM raw.productsale ps
-        LEFT JOIN raw.product p ON ps.product_id = p.id
+        FROM raw.opportunities o
+        INNER JOIN raw.productsale ps ON ps.opportunity_id = o.id
+        INNER JOIN raw.product p ON ps.product_id = p.id
         LEFT JOIN mart.sku_category_mapping scm ON p.id = scm.product_id
-        INNER JOIN raw.opportunities o ON ps.opportunity_id = o.id
         LEFT JOIN raw.users u ON o.assigned_user_id = u.id
         LEFT JOIN raw.teams t ON u.team_id = t.id
         INNER JOIN mart.territory_teams_mapping ttm ON t.name = ttm.team_name
         WHERE ps.deleted = false AND ttm.territory IS NOT NULL
-          AND o.sales_stage IN ('4', '5', '6')
+          AND o.deleted = false
+          AND o.sales_stage IN ('Shipment expectation', 'Order send', 'Closed Won')
       `;
       const params: any[] = [];
       let paramIndex = 1;
 
-      if (start_date) {
-        sql += ` AND ps.date_entered >= $${paramIndex}`;
-        params.push(start_date);
-        paramIndex++;
-      }
-
-      if (end_date) {
-        sql += ` AND ps.date_entered <= $${paramIndex}`;
-        params.push(end_date);
-        paramIndex++;
+      // Date filter via opportunities_audit
+      if (start_date && end_date) {
+        sql += ` AND o.id IN (
+          SELECT parent_id FROM raw.opportunities_audit 
+          WHERE after_value_string = 'Shipment expectation'
+            AND date_created >= $${paramIndex}
+            AND date_created <= $${paramIndex + 1}
+        )`;
+        params.push(start_date, end_date);
+        paramIndex += 2;
       }
 
       if (regions) {
