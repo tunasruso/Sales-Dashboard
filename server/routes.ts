@@ -396,15 +396,16 @@ export async function registerRoutes(app: Express): Promise<Server> {
       const { year, month, regions, territories, categories, metric_type } = req.query;
       
       // Join with territory_teams_mapping to only include ЛидерТекс territories (case-insensitive region match)
+      // Default to 'revenue' metric_type if not specified
       let sql = `
         SELECT COALESCE(SUM(ep.plan_value), 0) as total_plan
         FROM mart.excel_plans_territories ep
         INNER JOIN (SELECT DISTINCT territory, region FROM mart.territory_teams_mapping) ttm 
           ON ep.territory = ttm.territory AND UPPER(ep.region) = UPPER(ttm.region)
-        WHERE 1=1
+        WHERE ep.metric_type = $1
       `;
-      const params: any[] = [];
-      let paramIndex = 1;
+      const params: any[] = [metric_type || 'revenue'];
+      let paramIndex = 2;
 
       if (year) {
         sql += ` AND ep.year = $${paramIndex}`;
@@ -415,12 +416,6 @@ export async function registerRoutes(app: Express): Promise<Server> {
       if (month) {
         sql += ` AND ep.month = $${paramIndex}`;
         params.push(Number(month));
-        paramIndex++;
-      }
-
-      if (metric_type) {
-        sql += ` AND ep.metric_type = $${paramIndex}`;
-        params.push(metric_type);
         paramIndex++;
       }
 
