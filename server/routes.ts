@@ -48,15 +48,15 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
-  // Get product categories
+  // Get product categories from SKU mapping
   app.get("/api/categories", async (req, res) => {
     try {
-      const result = await query<{ name: string }>(
-        "SELECT DISTINCT name FROM raw.productcat WHERE deleted = false AND name IS NOT NULL ORDER BY name"
+      const result = await query<{ category_name: string }>(
+        "SELECT DISTINCT category_name FROM mart.sku_category_mapping WHERE category_name IS NOT NULL ORDER BY category_name"
       );
       const categories = result.map((p, index) => ({
         id: index + 1,
-        name: p.name
+        name: p.category_name
       }));
       res.json(categories);
     } catch (error) {
@@ -90,13 +90,13 @@ export async function registerRoutes(app: Express): Promise<Server> {
         SELECT 
           ps.date_entered::date AS sale_date,
           ps.amount,
-          pc.name AS category_name,
+          scm.category_name,
           t.name AS team_name,
           ttm.territory,
           ttm.region
         FROM raw.productsale ps
         LEFT JOIN raw.product p ON ps.product_id = p.id
-        LEFT JOIN raw.productcat pc ON p.category_id = pc.id
+        LEFT JOIN mart.sku_category_mapping scm ON p.id = scm.product_id
         LEFT JOIN raw.opportunities o ON ps.opportunity_id = o.id
         LEFT JOIN raw.users u ON o.assigned_user_id = u.id
         LEFT JOIN raw.teams t ON u.team_id = t.id
@@ -134,7 +134,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
       if (categories) {
         const categoryList = (categories as string).split(",");
-        sql += ` AND pc.name = ANY($${paramIndex})`;
+        sql += ` AND scm.category_name = ANY($${paramIndex})`;
         params.push(categoryList);
         paramIndex++;
       }
@@ -159,7 +159,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
           COALESCE(SUM(ps.amount), 0) as total_fact
         FROM raw.productsale ps
         LEFT JOIN raw.product p ON ps.product_id = p.id
-        LEFT JOIN raw.productcat pc ON p.category_id = pc.id
+        LEFT JOIN mart.sku_category_mapping scm ON p.id = scm.product_id
         LEFT JOIN raw.opportunities o ON ps.opportunity_id = o.id
         LEFT JOIN raw.users u ON o.assigned_user_id = u.id
         LEFT JOIN raw.teams t ON u.team_id = t.id
@@ -197,7 +197,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
       if (categories) {
         const categoryList = (categories as string).split(",");
-        sql += ` AND pc.name = ANY($${paramIndex})`;
+        sql += ` AND scm.category_name = ANY($${paramIndex})`;
         params.push(categoryList);
         paramIndex++;
       }
@@ -347,7 +347,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
           SUM(ps.amount) as daily_amount
         FROM raw.productsale ps
         LEFT JOIN raw.product p ON ps.product_id = p.id
-        LEFT JOIN raw.productcat pc ON p.category_id = pc.id
+        LEFT JOIN mart.sku_category_mapping scm ON p.id = scm.product_id
         LEFT JOIN raw.opportunities o ON ps.opportunity_id = o.id
         LEFT JOIN raw.users u ON o.assigned_user_id = u.id
         LEFT JOIN raw.teams t ON u.team_id = t.id
@@ -385,7 +385,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
       if (categories) {
         const categoryList = (categories as string).split(",");
-        sql += ` AND pc.name = ANY($${paramIndex})`;
+        sql += ` AND scm.category_name = ANY($${paramIndex})`;
         params.push(categoryList);
         paramIndex++;
       }
@@ -415,7 +415,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
           SUM(ps.amount) as total_amount
         FROM raw.productsale ps
         LEFT JOIN raw.product p ON ps.product_id = p.id
-        LEFT JOIN raw.productcat pc ON p.category_id = pc.id
+        LEFT JOIN mart.sku_category_mapping scm ON p.id = scm.product_id
         LEFT JOIN raw.opportunities o ON ps.opportunity_id = o.id
         LEFT JOIN raw.users u ON o.assigned_user_id = u.id
         LEFT JOIN raw.teams t ON u.team_id = t.id
@@ -439,7 +439,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
       if (categories) {
         const categoryList = (categories as string).split(",");
-        sql += ` AND pc.name = ANY($${paramIndex})`;
+        sql += ` AND scm.category_name = ANY($${paramIndex})`;
         params.push(categoryList);
         paramIndex++;
       }
@@ -469,7 +469,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
           SUM(ps.amount) as total_amount
         FROM raw.productsale ps
         LEFT JOIN raw.product p ON ps.product_id = p.id
-        LEFT JOIN raw.productcat pc ON p.category_id = pc.id
+        LEFT JOIN mart.sku_category_mapping scm ON p.id = scm.product_id
         LEFT JOIN raw.opportunities o ON ps.opportunity_id = o.id
         LEFT JOIN raw.users u ON o.assigned_user_id = u.id
         LEFT JOIN raw.teams t ON u.team_id = t.id
@@ -500,7 +500,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
       if (categories) {
         const categoryList = (categories as string).split(",");
-        sql += ` AND pc.name = ANY($${paramIndex})`;
+        sql += ` AND scm.category_name = ANY($${paramIndex})`;
         params.push(categoryList);
         paramIndex++;
       }
@@ -526,16 +526,16 @@ export async function registerRoutes(app: Express): Promise<Server> {
       
       let sql = `
         SELECT 
-          pc.name,
+          scm.category_name AS name,
           SUM(ps.amount) as total_amount
         FROM raw.productsale ps
         LEFT JOIN raw.product p ON ps.product_id = p.id
-        LEFT JOIN raw.productcat pc ON p.category_id = pc.id
+        LEFT JOIN mart.sku_category_mapping scm ON p.id = scm.product_id
         LEFT JOIN raw.opportunities o ON ps.opportunity_id = o.id
         LEFT JOIN raw.users u ON o.assigned_user_id = u.id
         LEFT JOIN raw.teams t ON u.team_id = t.id
         LEFT JOIN mart.territory_teams_mapping ttm ON t.name = ttm.team_name
-        WHERE ps.deleted = false AND pc.name IS NOT NULL
+        WHERE ps.deleted = false AND scm.category_name IS NOT NULL
       `;
       const params: any[] = [];
       let paramIndex = 1;
@@ -566,7 +566,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
         paramIndex++;
       }
 
-      sql += " GROUP BY pc.name ORDER BY total_amount DESC";
+      sql += " GROUP BY scm.category_name ORDER BY total_amount DESC";
 
       const result = await query<{ name: string; total_amount: string }>(sql, params);
       

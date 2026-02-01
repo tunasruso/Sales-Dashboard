@@ -30,9 +30,13 @@ Preferred communication style: Simple, everyday language.
 - **Schema Validation**: Zod via drizzle-zod for type-safe schema definitions
 
 ### Data Layer
-- **Primary Database**: PostgreSQL (configured via DATABASE_URL environment variable)
-- **Data Fetching**: Supabase client for real-time data queries with demo data fallback
-- **Caching**: React Query with configurable stale times
+- **Primary Database**: External PostgreSQL Data Warehouse (host: 46.173.29.136, database: crm_analytics)
+- **Connection**: Direct pg client connection with credentials in secrets (DW_HOST, DW_PORT, DW_USER, DW_PASSWORD, DW_DATABASE)
+- **Schemas Used**:
+  - `raw` schema: productsale (sales transactions), product (products), opportunities, users, teams
+  - `mart` schema: territory_teams_mapping (regions/territories), sku_category_mapping (product categories), excel_plans_territories (sales plans)
+- **Categories**: Using `mart.sku_category_mapping` for 11 product categories (Перчатки, ХПП, Облив, etc.)
+- **Data Fetching**: REST API endpoints with pg queries, React Query for frontend caching
 
 ### Project Structure
 ```
