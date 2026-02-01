@@ -100,7 +100,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
         LEFT JOIN raw.opportunities o ON ps.opportunity_id = o.id
         LEFT JOIN raw.users u ON o.assigned_user_id = u.id
         LEFT JOIN raw.teams t ON u.team_id = t.id
-        LEFT JOIN mart.territory_teams_mapping ttm ON t.name = ttm.team_name
+        INNER JOIN mart.territory_teams_mapping ttm ON t.name = ttm.team_name
         WHERE ps.deleted = false
       `;
       const params: any[] = [];
@@ -163,7 +163,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
         LEFT JOIN raw.opportunities o ON ps.opportunity_id = o.id
         LEFT JOIN raw.users u ON o.assigned_user_id = u.id
         LEFT JOIN raw.teams t ON u.team_id = t.id
-        LEFT JOIN mart.territory_teams_mapping ttm ON t.name = ttm.team_name
+        INNER JOIN mart.territory_teams_mapping ttm ON t.name = ttm.team_name
         WHERE ps.deleted = false
       `;
       const params: any[] = [];
@@ -276,47 +276,50 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
-  // Total plan for period
+  // Total plan for period (only ЛидерТекс territories from territory_teams_mapping)
   app.get("/api/plan-summary", async (req, res) => {
     try {
       const { year, month, regions, territories, categories, metric_type } = req.query;
       
+      // Join with territory_teams_mapping to only include ЛидерТекс territories (case-insensitive region match)
       let sql = `
-        SELECT COALESCE(SUM(plan_value), 0) as total_plan
-        FROM mart.excel_plans_territories
+        SELECT COALESCE(SUM(ep.plan_value), 0) as total_plan
+        FROM mart.excel_plans_territories ep
+        INNER JOIN (SELECT DISTINCT territory, region FROM mart.territory_teams_mapping) ttm 
+          ON ep.territory = ttm.territory AND UPPER(ep.region) = UPPER(ttm.region)
         WHERE 1=1
       `;
       const params: any[] = [];
       let paramIndex = 1;
 
       if (year) {
-        sql += ` AND year = $${paramIndex}`;
+        sql += ` AND ep.year = $${paramIndex}`;
         params.push(Number(year));
         paramIndex++;
       }
 
       if (month) {
-        sql += ` AND month = $${paramIndex}`;
+        sql += ` AND ep.month = $${paramIndex}`;
         params.push(Number(month));
         paramIndex++;
       }
 
       if (metric_type) {
-        sql += ` AND metric_type = $${paramIndex}`;
+        sql += ` AND ep.metric_type = $${paramIndex}`;
         params.push(metric_type);
         paramIndex++;
       }
 
       if (regions) {
         const regionList = (regions as string).split(",");
-        sql += ` AND region = ANY($${paramIndex})`;
+        sql += ` AND ep.region = ANY($${paramIndex})`;
         params.push(regionList);
         paramIndex++;
       }
 
       if (territories) {
         const territoryList = (territories as string).split(",");
-        sql += ` AND territory = ANY($${paramIndex})`;
+        sql += ` AND ep.territory = ANY($${paramIndex})`;
         params.push(territoryList);
         paramIndex++;
       }
@@ -324,7 +327,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       // Categories from sku_category_mapping map to product_group (uppercase)
       if (categories) {
         const categoryList = (categories as string).split(",").map(c => c.toUpperCase());
-        sql += ` AND UPPER(product_group) = ANY($${paramIndex})`;
+        sql += ` AND UPPER(ep.product_group) = ANY($${paramIndex})`;
         params.push(categoryList);
         paramIndex++;
       }
@@ -352,7 +355,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
         LEFT JOIN raw.opportunities o ON ps.opportunity_id = o.id
         LEFT JOIN raw.users u ON o.assigned_user_id = u.id
         LEFT JOIN raw.teams t ON u.team_id = t.id
-        LEFT JOIN mart.territory_teams_mapping ttm ON t.name = ttm.team_name
+        INNER JOIN mart.territory_teams_mapping ttm ON t.name = ttm.team_name
         WHERE ps.deleted = false
       `;
       const params: any[] = [];
@@ -420,7 +423,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
         LEFT JOIN raw.opportunities o ON ps.opportunity_id = o.id
         LEFT JOIN raw.users u ON o.assigned_user_id = u.id
         LEFT JOIN raw.teams t ON u.team_id = t.id
-        LEFT JOIN mart.territory_teams_mapping ttm ON t.name = ttm.team_name
+        INNER JOIN mart.territory_teams_mapping ttm ON t.name = ttm.team_name
         WHERE ps.deleted = false AND ttm.region IS NOT NULL
       `;
       const params: any[] = [];
@@ -474,7 +477,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
         LEFT JOIN raw.opportunities o ON ps.opportunity_id = o.id
         LEFT JOIN raw.users u ON o.assigned_user_id = u.id
         LEFT JOIN raw.teams t ON u.team_id = t.id
-        LEFT JOIN mart.territory_teams_mapping ttm ON t.name = ttm.team_name
+        INNER JOIN mart.territory_teams_mapping ttm ON t.name = ttm.team_name
         WHERE ps.deleted = false AND ttm.territory IS NOT NULL
       `;
       const params: any[] = [];
@@ -535,7 +538,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
         LEFT JOIN raw.opportunities o ON ps.opportunity_id = o.id
         LEFT JOIN raw.users u ON o.assigned_user_id = u.id
         LEFT JOIN raw.teams t ON u.team_id = t.id
-        LEFT JOIN mart.territory_teams_mapping ttm ON t.name = ttm.team_name
+        INNER JOIN mart.territory_teams_mapping ttm ON t.name = ttm.team_name
         WHERE ps.deleted = false AND scm.category_name IS NOT NULL
       `;
       const params: any[] = [];
