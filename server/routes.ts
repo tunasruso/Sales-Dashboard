@@ -311,8 +311,8 @@ export async function registerRoutes(app: Express): Promise<Server> {
       }
 
       if (regions) {
-        const regionList = (regions as string).split(",");
-        sql += ` AND ep.region = ANY($${paramIndex})`;
+        const regionList = (regions as string).split(",").map(r => r.toUpperCase());
+        sql += ` AND UPPER(ep.region) = ANY($${paramIndex})`;
         params.push(regionList);
         paramIndex++;
       }
