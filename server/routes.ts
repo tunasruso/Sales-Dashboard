@@ -36,13 +36,36 @@ export async function registerRoutes(app: Express): Promise<Server> {
         [reg, cat]
       );
       
-      // Check total ALL categories for this region (to compare)
+      // Check total ALL categories for this region (to compare) - check sales_stage values
+      const salesStageCheck = await query<{ sales_stage: string; cnt: string; total: string }>(
+        `SELECT o.sales_stage, COUNT(*) as cnt, SUM(ps.amount) as total
+         FROM raw.productsale ps
+         LEFT JOIN raw.product p ON ps.product_id = p.id
+         LEFT JOIN mart.sku_category_mapping scm ON p.id = scm.product_id
+         INNER JOIN raw.opportunities o ON ps.opportunity_id = o.id
+         LEFT JOIN raw.users u ON o.assigned_user_id = u.id
+         LEFT JOIN raw.teams t ON u.team_id = t.id
+         INNER JOIN mart.territory_teams_mapping ttm ON t.name = ttm.team_name
+         WHERE ps.deleted = false 
+           AND ps.date_entered >= '2026-01-01' 
+           AND ps.date_entered <= '2026-01-31'
+           AND ttm.region = $1
+         GROUP BY o.sales_stage
+         ORDER BY o.sales_stage`,
+        [reg]
+      );
+      
+      // Get distinct sales_stage values
+      const allSalesStages = await query<{ sales_stage: string }>(
+        `SELECT DISTINCT o.sales_stage FROM raw.opportunities o LIMIT 20`
+      );
+      
       const allCategoriesTotal = await query<{ category_name: string; total: string }>(
         `SELECT scm.category_name, SUM(ps.amount) as total
          FROM raw.productsale ps
          LEFT JOIN raw.product p ON ps.product_id = p.id
          LEFT JOIN mart.sku_category_mapping scm ON p.id = scm.product_id
-         LEFT JOIN raw.opportunities o ON ps.opportunity_id = o.id
+         INNER JOIN raw.opportunities o ON ps.opportunity_id = o.id
          LEFT JOIN raw.users u ON o.assigned_user_id = u.id
          LEFT JOIN raw.teams t ON u.team_id = t.id
          INNER JOIN mart.territory_teams_mapping ttm ON t.name = ttm.team_name
@@ -71,6 +94,8 @@ export async function registerRoutes(app: Express): Promise<Server> {
       res.json({
         skuMappingProductCount: Number(skuMappingCount[0]?.cnt || 0),
         soldProductsInRegion: Number(soldProductsCount[0]?.cnt || 0),
+        allSalesStages: allSalesStages.map(s => s.sales_stage),
+        salesByStage: salesStageCheck,
         factByCategory: allCategoriesTotal,
         planByCategory: plansByCategory
       });
@@ -155,7 +180,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
-  // Main dashboard data - sales facts with all joins
+  // Main dashboard data - sales facts with all joins (only completed deals: sales_stage 4-6)
   app.get("/api/sales-fact", async (req, res) => {
     try {
       const { start_date, end_date, regions, territories, categories } = req.query;
@@ -171,11 +196,12 @@ export async function registerRoutes(app: Express): Promise<Server> {
         FROM raw.productsale ps
         LEFT JOIN raw.product p ON ps.product_id = p.id
         LEFT JOIN mart.sku_category_mapping scm ON p.id = scm.product_id
-        LEFT JOIN raw.opportunities o ON ps.opportunity_id = o.id
+        INNER JOIN raw.opportunities o ON ps.opportunity_id = o.id
         LEFT JOIN raw.users u ON o.assigned_user_id = u.id
         LEFT JOIN raw.teams t ON u.team_id = t.id
         INNER JOIN mart.territory_teams_mapping ttm ON t.name = ttm.team_name
         WHERE ps.deleted = false
+          AND o.sales_stage IN ('4', '5', '6')
       `;
       const params: any[] = [];
       let paramIndex = 1;
@@ -224,6 +250,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
   });
 
   // Aggregated summary for dashboard metrics
+  // Only count sales with sales_stage 4-6 in opportunities (completed deals)
   app.get("/api/sales-summary", async (req, res) => {
     try {
       const { start_date, end_date, regions, territories, categories } = req.query;
@@ -234,11 +261,12 @@ export async function registerRoutes(app: Express): Promise<Server> {
         FROM raw.productsale ps
         LEFT JOIN raw.product p ON ps.product_id = p.id
         LEFT JOIN mart.sku_category_mapping scm ON p.id = scm.product_id
-        LEFT JOIN raw.opportunities o ON ps.opportunity_id = o.id
+        INNER JOIN raw.opportunities o ON ps.opportunity_id = o.id
         LEFT JOIN raw.users u ON o.assigned_user_id = u.id
         LEFT JOIN raw.teams t ON u.team_id = t.id
         INNER JOIN mart.territory_teams_mapping ttm ON t.name = ttm.team_name
         WHERE ps.deleted = false
+          AND o.sales_stage IN ('4', '5', '6')
       `;
       const params: any[] = [];
       let paramIndex = 1;
@@ -414,7 +442,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
-  // Daily sales for line chart
+  // Daily sales for line chart (only completed deals: sales_stage 4-6)
   app.get("/api/sales-daily", async (req, res) => {
     try {
       const { start_date, end_date, regions, territories, categories } = req.query;
@@ -426,11 +454,12 @@ export async function registerRoutes(app: Express): Promise<Server> {
         FROM raw.productsale ps
         LEFT JOIN raw.product p ON ps.product_id = p.id
         LEFT JOIN mart.sku_category_mapping scm ON p.id = scm.product_id
-        LEFT JOIN raw.opportunities o ON ps.opportunity_id = o.id
+        INNER JOIN raw.opportunities o ON ps.opportunity_id = o.id
         LEFT JOIN raw.users u ON o.assigned_user_id = u.id
         LEFT JOIN raw.teams t ON u.team_id = t.id
         INNER JOIN mart.territory_teams_mapping ttm ON t.name = ttm.team_name
         WHERE ps.deleted = false
+          AND o.sales_stage IN ('4', '5', '6')
       `;
       const params: any[] = [];
       let paramIndex = 1;
@@ -482,7 +511,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
-  // Sales by region for pie chart
+  // Sales by region for pie chart (only completed deals: sales_stage 4-6)
   app.get("/api/sales-by-region", async (req, res) => {
     try {
       const { start_date, end_date, categories } = req.query;
@@ -494,11 +523,12 @@ export async function registerRoutes(app: Express): Promise<Server> {
         FROM raw.productsale ps
         LEFT JOIN raw.product p ON ps.product_id = p.id
         LEFT JOIN mart.sku_category_mapping scm ON p.id = scm.product_id
-        LEFT JOIN raw.opportunities o ON ps.opportunity_id = o.id
+        INNER JOIN raw.opportunities o ON ps.opportunity_id = o.id
         LEFT JOIN raw.users u ON o.assigned_user_id = u.id
         LEFT JOIN raw.teams t ON u.team_id = t.id
         INNER JOIN mart.territory_teams_mapping ttm ON t.name = ttm.team_name
         WHERE ps.deleted = false AND ttm.region IS NOT NULL
+          AND o.sales_stage IN ('4', '5', '6')
       `;
       const params: any[] = [];
       let paramIndex = 1;
@@ -536,7 +566,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
-  // Sales by territory for bar chart
+  // Sales by territory for bar chart (only completed deals: sales_stage 4-6)
   app.get("/api/sales-by-territory", async (req, res) => {
     try {
       const { start_date, end_date, regions, categories } = req.query;
@@ -548,11 +578,12 @@ export async function registerRoutes(app: Express): Promise<Server> {
         FROM raw.productsale ps
         LEFT JOIN raw.product p ON ps.product_id = p.id
         LEFT JOIN mart.sku_category_mapping scm ON p.id = scm.product_id
-        LEFT JOIN raw.opportunities o ON ps.opportunity_id = o.id
+        INNER JOIN raw.opportunities o ON ps.opportunity_id = o.id
         LEFT JOIN raw.users u ON o.assigned_user_id = u.id
         LEFT JOIN raw.teams t ON u.team_id = t.id
         INNER JOIN mart.territory_teams_mapping ttm ON t.name = ttm.team_name
         WHERE ps.deleted = false AND ttm.territory IS NOT NULL
+          AND o.sales_stage IN ('4', '5', '6')
       `;
       const params: any[] = [];
       let paramIndex = 1;
