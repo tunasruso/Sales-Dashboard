@@ -2,6 +2,46 @@ import type { Express } from "express";
 import { createServer, type Server } from "node:http";
 import { query, testConnection } from "./db";
 
+// Category mappings for aggregate categories
+// For FACT queries (from sku_category_mapping) - use original case from database
+const NASH_TOVAR_CATEGORIES_FACT = ['Перчатки', 'Облив', 'Вафля'];
+const PEREKUP_CATEGORIES_FACT = ['Ветошь', 'Мешки', 'Рукавицы', 'Китайские перчатки', 'Стретч', 'Микрофибра', 'Чистая звезда', 'ХПП'];
+// For PLAN queries (from excel_plans_territories) - use UPPERCASE
+const NASH_TOVAR_CATEGORIES_PLAN = ['ПЕРЧАТКИ', 'ОБЛИВ', 'ВАФЛЯ'];
+const PEREKUP_CATEGORIES_PLAN = ['ВЕТОШЬ', 'МЕШКИ', 'РУКАВИЦЫ', 'КИТАЙСКИЕ ПЕРЧАТКИ', 'СТРЕЙЧ', 'МИКРОФИБРА', 'ЧИСТИК', 'ВАФЛЯ УЗБ.', 'ХПП', 'ПРОЧЕЕ'];
+
+// Helper function to expand aggregate categories to their component categories (for FACT queries)
+function expandCategories(categoryList: string[]): string[] {
+  const expanded: string[] = [];
+  for (const cat of categoryList) {
+    const upperCat = cat.toUpperCase();
+    if (upperCat === 'НАШ ТОВАР') {
+      expanded.push(...NASH_TOVAR_CATEGORIES_FACT);
+    } else if (upperCat === 'ПЕРЕКУП' || upperCat === 'ПЕРЕКУПНОЙ ТОВАР') {
+      expanded.push(...PEREKUP_CATEGORIES_FACT);
+    } else {
+      expanded.push(cat); // Keep original case for fact queries
+    }
+  }
+  return [...new Set(expanded)]; // Remove duplicates
+}
+
+// Helper function to expand aggregate categories for PLAN queries (uppercase)
+function expandCategoriesForPlan(categoryList: string[]): string[] {
+  const expanded: string[] = [];
+  for (const cat of categoryList) {
+    const upperCat = cat.toUpperCase();
+    if (upperCat === 'НАШ ТОВАР') {
+      expanded.push(...NASH_TOVAR_CATEGORIES_PLAN);
+    } else if (upperCat === 'ПЕРЕКУП' || upperCat === 'ПЕРЕКУПНОЙ ТОВАР') {
+      expanded.push(...PEREKUP_CATEGORIES_PLAN);
+    } else {
+      expanded.push(upperCat);
+    }
+  }
+  return [...new Set(expanded)]; // Remove duplicates
+}
+
 export async function registerRoutes(app: Express): Promise<Server> {
   await testConnection();
 
@@ -139,11 +179,20 @@ export async function registerRoutes(app: Express): Promise<Server> {
       const result = await query<{ category_name: string }>(
         "SELECT DISTINCT category_name FROM mart.sku_category_mapping WHERE category_name IS NOT NULL ORDER BY category_name"
       );
-      const categories = result.map((p, index) => ({
+      
+      // Add aggregate categories at the beginning for convenience
+      const aggregateCategories = [
+        { id: -1, name: 'НАШ ТОВАР', isAggregate: true },
+        { id: -2, name: 'ПЕРЕКУП', isAggregate: true }
+      ];
+      
+      const regularCategories = result.map((p, index) => ({
         id: index + 1,
-        name: p.category_name
+        name: p.category_name,
+        isAggregate: false
       }));
-      res.json(categories);
+      
+      res.json([...aggregateCategories, ...regularCategories]);
     } catch (error) {
       console.error("Error fetching categories:", error);
       res.json([]);
@@ -220,8 +269,9 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
       if (categories) {
         const categoryList = (categories as string).split(",");
+        const expandedCategories = expandCategories(categoryList);
         sql += ` AND scm.category_name = ANY($${paramIndex})`;
-        params.push(categoryList);
+        params.push(expandedCategories);
         paramIndex++;
       }
 
@@ -311,8 +361,9 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
       if (categories) {
         const categoryList = (categories as string).split(",");
+        const expandedCategories = expandCategories(categoryList);
         sql += ` AND scm.category_name = ANY($${paramIndex})`;
-        params.push(categoryList);
+        params.push(expandedCategories);
         paramIndex++;
       }
 
@@ -391,6 +442,8 @@ export async function registerRoutes(app: Express): Promise<Server> {
   });
 
   // Total plan for period (only ЛидерТекс territories from territory_teams_mapping)
+  // Excludes aggregate categories "НАШ ТОВАР" and "ПЕРЕКУП"/"ПЕРЕКУПНОЙ ТОВАР" from total
+  // These are convenience groupings that sum other categories
   app.get("/api/plan-summary", async (req, res) => {
     try {
       const { year, month, regions, territories, categories, metric_type } = req.query;
@@ -435,10 +488,16 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
       // Categories from sku_category_mapping map to product_group (uppercase)
       if (categories) {
-        const categoryList = (categories as string).split(",").map(c => c.toUpperCase());
+        const categoryList = (categories as string).split(",");
+        // Use dedicated function for plan queries (already returns uppercase)
+        const expandedCategories = expandCategoriesForPlan(categoryList);
+        
         sql += ` AND UPPER(ep.product_group) = ANY($${paramIndex})`;
-        params.push(categoryList);
+        params.push(expandedCategories);
         paramIndex++;
+      } else {
+        // No specific categories selected - exclude aggregate categories from total
+        sql += ` AND UPPER(ep.product_group) NOT IN ('НАШ ТОВАР', 'ПЕРЕКУП', 'ПЕРЕКУПНОЙ ТОВАР')`;
       }
 
       const result = await query<{ total_plan: string }>(sql, params);
@@ -511,8 +570,9 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
       if (categories) {
         const categoryList = (categories as string).split(",");
+        const expandedCategories = expandCategories(categoryList);
         sql += ` AND scm.category_name = ANY($${paramIndex})`;
-        params.push(categoryList);
+        params.push(expandedCategories);
         paramIndex++;
       }
 
@@ -575,8 +635,9 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
       if (categories) {
         const categoryList = (categories as string).split(",");
+        const expandedCategories = expandCategories(categoryList);
         sql += ` AND scm.category_name = ANY($${paramIndex})`;
-        params.push(categoryList);
+        params.push(expandedCategories);
         paramIndex++;
       }
 
@@ -646,8 +707,9 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
       if (categories) {
         const categoryList = (categories as string).split(",");
+        const expandedCategories = expandCategories(categoryList);
         sql += ` AND scm.category_name = ANY($${paramIndex})`;
-        params.push(categoryList);
+        params.push(expandedCategories);
         paramIndex++;
       }
 
