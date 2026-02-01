@@ -127,6 +127,9 @@ export async function fetchPlanSummary(filters: DashboardFilters): Promise<{ tot
     if (filters.selectedTerritories.length > 0) {
       params.set("territories", filters.selectedTerritories.join(","));
     }
+    if (filters.selectedCategories.length > 0) {
+      params.set("categories", filters.selectedCategories.join(","));
+    }
 
     const data = await fetchFromApi<{ total_plan: number }>(`/api/plan-summary?${params.toString()}`);
     return data;

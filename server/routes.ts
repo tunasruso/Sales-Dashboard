@@ -279,7 +279,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
   // Total plan for period
   app.get("/api/plan-summary", async (req, res) => {
     try {
-      const { year, month, regions, territories, product_groups, metric_type } = req.query;
+      const { year, month, regions, territories, categories, metric_type } = req.query;
       
       let sql = `
         SELECT COALESCE(SUM(plan_value), 0) as total_plan
@@ -321,10 +321,11 @@ export async function registerRoutes(app: Express): Promise<Server> {
         paramIndex++;
       }
 
-      if (product_groups) {
-        const productList = (product_groups as string).split(",");
-        sql += ` AND product_group = ANY($${paramIndex})`;
-        params.push(productList);
+      // Categories from sku_category_mapping map to product_group (uppercase)
+      if (categories) {
+        const categoryList = (categories as string).split(",").map(c => c.toUpperCase());
+        sql += ` AND UPPER(product_group) = ANY($${paramIndex})`;
+        params.push(categoryList);
         paramIndex++;
       }
 
