@@ -45,6 +45,75 @@ function expandCategoriesForPlan(categoryList: string[]): string[] {
 export async function registerRoutes(app: Express): Promise<Server> {
   await testConnection();
 
+  // ============= AUTHENTICATION =============
+  
+  // Login endpoint - validates username/password against raw.auth_users
+  app.post("/api/auth/login", async (req, res) => {
+    try {
+      const { username, password } = req.body;
+      
+      if (!username || !password) {
+        return res.status(400).json({ error: "Требуется имя пользователя и пароль" });
+      }
+      
+      // Check credentials against raw.auth_users
+      const result = await query<{ username: string; password: string }>(
+        `SELECT username, password FROM raw.auth_users WHERE username = $1 AND password = $2`,
+        [username, password]
+      );
+      
+      if (result.length === 0) {
+        return res.status(401).json({ error: "Неверное имя пользователя или пароль" });
+      }
+      
+      // Store in session
+      (req.session as any).user = { username: result[0].username };
+      
+      res.json({ success: true, user: { username: result[0].username } });
+    } catch (error) {
+      console.error("Login error:", error);
+      res.status(500).json({ error: "Ошибка сервера" });
+    }
+  });
+  
+  // Check current session
+  app.get("/api/auth/me", (req, res) => {
+    const user = (req.session as any)?.user;
+    if (user) {
+      res.json({ authenticated: true, user });
+    } else {
+      res.json({ authenticated: false });
+    }
+  });
+  
+  // Logout endpoint
+  app.post("/api/auth/logout", (req, res) => {
+    req.session.destroy((err) => {
+      if (err) {
+        return res.status(500).json({ error: "Ошибка при выходе" });
+      }
+      res.json({ success: true });
+    });
+  });
+  
+  // ============= DEBUG ENDPOINTS =============
+
+  // Debug: Check auth_users table structure
+  app.get("/api/debug/auth-users-schema", async (req, res) => {
+    try {
+      const cols = await query<{ column_name: string; data_type: string }>(
+        `SELECT column_name, data_type FROM information_schema.columns 
+         WHERE table_schema = 'raw' AND table_name = 'auth_users'
+         ORDER BY ordinal_position`
+      );
+      const sample = await query<any>(`SELECT * FROM raw.auth_users LIMIT 3`);
+      res.json({ columns: cols, sample });
+    } catch (error) {
+      console.error("Error checking auth_users:", error);
+      res.json({ error: String(error) });
+    }
+  });
+
   // Debug: Check opportunities_audit table and test correct query
   app.get("/api/debug/category-check", async (req, res) => {
     try {
