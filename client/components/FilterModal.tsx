@@ -8,7 +8,6 @@ import {
   Platform,
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { BlurView } from "expo-blur";
 import { Feather } from "@expo/vector-icons";
 import DateTimePicker from "@react-native-community/datetimepicker";
 import * as Haptics from "expo-haptics";
@@ -43,7 +42,7 @@ export function FilterModal({
   territories,
   categories,
 }: FilterModalProps) {
-  const { theme, isDark } = useTheme();
+  const { theme } = useTheme();
   const insets = useSafeAreaInsets();
 
   const [localFilters, setLocalFilters] = useState<DashboardFilters>(filters);
@@ -54,8 +53,8 @@ export function FilterModal({
     setLocalFilters(filters);
   }, [filters, visible]);
 
-  const filteredTerritories = localFilters.regionId
-    ? territories.filter((t) => t.region_id === localFilters.regionId)
+  const filteredTerritories = localFilters.selectedRegions.length > 0
+    ? territories.filter((t) => localFilters.selectedRegions.includes(t.region))
     : territories;
 
   const handleApply = () => {
@@ -66,43 +65,50 @@ export function FilterModal({
 
   const handleReset = () => {
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-    const now = new Date();
-    const startOfMonth = new Date(now.getFullYear(), now.getMonth(), 1);
+    const startOfYear = new Date(2026, 0, 1);
+    const endOfJan = new Date(2026, 0, 31);
     setLocalFilters({
-      startDate: startOfMonth,
-      endDate: now,
-      regionId: null,
-      territoryIds: [],
-      categoryIds: [],
+      startDate: startOfYear,
+      endDate: endOfJan,
+      selectedRegions: [],
+      selectedTerritories: [],
+      selectedCategories: [],
     });
   };
 
-  const toggleCategory = (id: number) => {
+  const toggleRegion = (name: string) => {
     Haptics.selectionAsync();
     setLocalFilters((prev) => ({
       ...prev,
-      categoryIds: prev.categoryIds.includes(id)
-        ? prev.categoryIds.filter((c) => c !== id)
-        : [...prev.categoryIds, id],
+      selectedRegions: prev.selectedRegions.includes(name)
+        ? prev.selectedRegions.filter((r) => r !== name)
+        : [...prev.selectedRegions, name],
+      selectedTerritories: prev.selectedRegions.includes(name)
+        ? prev.selectedTerritories.filter((t) => {
+            const territory = territories.find((ter) => ter.name === t);
+            return territory?.region !== name;
+          })
+        : prev.selectedTerritories,
     }));
   };
 
-  const toggleTerritory = (id: number) => {
+  const toggleTerritory = (name: string) => {
     Haptics.selectionAsync();
     setLocalFilters((prev) => ({
       ...prev,
-      territoryIds: prev.territoryIds.includes(id)
-        ? prev.territoryIds.filter((t) => t !== id)
-        : [...prev.territoryIds, id],
+      selectedTerritories: prev.selectedTerritories.includes(name)
+        ? prev.selectedTerritories.filter((t) => t !== name)
+        : [...prev.selectedTerritories, name],
     }));
   };
 
-  const selectRegion = (id: number | null) => {
+  const toggleCategory = (name: string) => {
     Haptics.selectionAsync();
     setLocalFilters((prev) => ({
       ...prev,
-      regionId: id,
-      territoryIds: [],
+      selectedCategories: prev.selectedCategories.includes(name)
+        ? prev.selectedCategories.filter((c) => c !== name)
+        : [...prev.selectedCategories, name],
     }));
   };
 
@@ -113,6 +119,8 @@ export function FilterModal({
       year: "numeric",
     });
   };
+
+  const topCategories = categories.slice(0, 20);
 
   return (
     <Modal
@@ -208,63 +216,35 @@ export function FilterModal({
                 type="small"
                 style={[styles.sectionTitle, { color: theme.textSecondary }]}
               >
-                РЕГИОН
+                РЕГИОНЫ
               </ThemedText>
-              <ScrollView
-                horizontal
-                showsHorizontalScrollIndicator={false}
-                contentContainerStyle={styles.chipContainer}
-              >
-                <Pressable
-                  style={[
-                    styles.chip,
-                    {
-                      backgroundColor:
-                        localFilters.regionId === null
-                          ? theme.primary
-                          : theme.backgroundSecondary,
-                    },
-                  ]}
-                  onPress={() => selectRegion(null)}
-                >
-                  <ThemedText
-                    type="small"
-                    style={{
-                      color:
-                        localFilters.regionId === null ? "#fff" : theme.text,
-                    }}
-                  >
-                    Все
-                  </ThemedText>
-                </Pressable>
+              <View style={styles.chipWrap}>
                 {regions.map((region) => (
                   <Pressable
                     key={region.id}
                     style={[
                       styles.chip,
                       {
-                        backgroundColor:
-                          localFilters.regionId === region.id
-                            ? theme.primary
-                            : theme.backgroundSecondary,
+                        backgroundColor: localFilters.selectedRegions.includes(region.name)
+                          ? theme.primary
+                          : theme.backgroundSecondary,
                       },
                     ]}
-                    onPress={() => selectRegion(region.id)}
+                    onPress={() => toggleRegion(region.name)}
                   >
                     <ThemedText
                       type="small"
                       style={{
-                        color:
-                          localFilters.regionId === region.id
-                            ? "#fff"
-                            : theme.text,
+                        color: localFilters.selectedRegions.includes(region.name)
+                          ? "#fff"
+                          : theme.text,
                       }}
                     >
                       {region.name}
                     </ThemedText>
                   </Pressable>
                 ))}
-              </ScrollView>
+              </View>
             </View>
 
             {filteredTerritories.length > 0 ? (
@@ -273,39 +253,41 @@ export function FilterModal({
                   type="small"
                   style={[styles.sectionTitle, { color: theme.textSecondary }]}
                 >
-                  ТЕРРИТОРИИ
+                  ТЕРРИТОРИИ ({filteredTerritories.length})
                 </ThemedText>
-                <View style={styles.chipWrap}>
-                  {filteredTerritories.map((territory) => (
-                    <Pressable
-                      key={territory.id}
-                      style={[
-                        styles.chip,
-                        {
-                          backgroundColor: localFilters.territoryIds.includes(
-                            territory.id
-                          )
-                            ? theme.primary
-                            : theme.backgroundSecondary,
-                        },
-                      ]}
-                      onPress={() => toggleTerritory(territory.id)}
-                    >
-                      <ThemedText
-                        type="small"
-                        style={{
-                          color: localFilters.territoryIds.includes(
-                            territory.id
-                          )
-                            ? "#fff"
-                            : theme.text,
-                        }}
+                <ScrollView
+                  style={styles.scrollableChips}
+                  nestedScrollEnabled
+                  showsVerticalScrollIndicator
+                >
+                  <View style={styles.chipWrap}>
+                    {filteredTerritories.slice(0, 30).map((territory) => (
+                      <Pressable
+                        key={territory.id}
+                        style={[
+                          styles.chip,
+                          {
+                            backgroundColor: localFilters.selectedTerritories.includes(territory.name)
+                              ? theme.primary
+                              : theme.backgroundSecondary,
+                          },
+                        ]}
+                        onPress={() => toggleTerritory(territory.name)}
                       >
-                        {territory.name}
-                      </ThemedText>
-                    </Pressable>
-                  ))}
-                </View>
+                        <ThemedText
+                          type="small"
+                          style={{
+                            color: localFilters.selectedTerritories.includes(territory.name)
+                              ? "#fff"
+                              : theme.text,
+                          }}
+                        >
+                          {territory.name}
+                        </ThemedText>
+                      </Pressable>
+                    ))}
+                  </View>
+                </ScrollView>
               </View>
             ) : null}
 
@@ -314,28 +296,27 @@ export function FilterModal({
                 type="small"
                 style={[styles.sectionTitle, { color: theme.textSecondary }]}
               >
-                КАТЕГОРИИ ТОВАРОВ
+                КАТЕГОРИИ ТОВАРОВ (топ {topCategories.length})
               </ThemedText>
               <View style={styles.chipWrap}>
-                {categories.map((category) => (
+                {topCategories.map((category) => (
                   <Pressable
                     key={category.id}
                     style={[
                       styles.chip,
                       {
-                        backgroundColor: localFilters.categoryIds.includes(
-                          category.id
-                        )
+                        backgroundColor: localFilters.selectedCategories.includes(category.name)
                           ? theme.accent
                           : theme.backgroundSecondary,
                       },
                     ]}
-                    onPress={() => toggleCategory(category.id)}
+                    onPress={() => toggleCategory(category.name)}
                   >
                     <ThemedText
                       type="small"
+                      numberOfLines={1}
                       style={{
-                        color: localFilters.categoryIds.includes(category.id)
+                        color: localFilters.selectedCategories.includes(category.name)
                           ? "#fff"
                           : theme.text,
                       }}
@@ -424,13 +405,13 @@ const styles = StyleSheet.create({
   dateText: {
     flex: 1,
   },
-  chipContainer: {
-    gap: Spacing.sm,
-  },
   chipWrap: {
     flexDirection: "row",
     flexWrap: "wrap",
     gap: Spacing.sm,
+  },
+  scrollableChips: {
+    maxHeight: 120,
   },
   chip: {
     paddingHorizontal: Spacing.md,

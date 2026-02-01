@@ -2,23 +2,14 @@ import type { Express } from "express";
 import { createServer, type Server } from "node:http";
 import { query, testConnection } from "./db";
 
-interface SalesRow {
-  id: number;
-  date: string;
-  product: string;
-  amount: number;
-  region: string;
-}
-
 export async function registerRoutes(app: Express): Promise<Server> {
-  // Test database connection on startup
   await testConnection();
 
-  // Get unique regions from sales table
+  // Get unique regions from territory mapping
   app.get("/api/regions", async (req, res) => {
     try {
       const result = await query<{ region: string }>(
-        "SELECT DISTINCT region FROM sales WHERE region IS NOT NULL ORDER BY region"
+        "SELECT DISTINCT region FROM mart.territory_teams_mapping WHERE region IS NOT NULL ORDER BY region"
       );
       const regions = result.map((r, index) => ({
         id: index + 1,
@@ -31,40 +22,41 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
-  // Get territories (using regions as territories for this schema)
+  // Get territories (optionally filtered by region)
   app.get("/api/territories", async (req, res) => {
     try {
-      const { region_id } = req.query;
-      const result = await query<{ region: string }>(
-        "SELECT DISTINCT region FROM sales WHERE region IS NOT NULL ORDER BY region"
-      );
+      const { region } = req.query;
+      let sql = "SELECT DISTINCT territory, region FROM mart.territory_teams_mapping WHERE territory IS NOT NULL";
+      const params: any[] = [];
+      
+      if (region) {
+        sql += " AND region = $1";
+        params.push(region);
+      }
+      sql += " ORDER BY territory";
+
+      const result = await query<{ territory: string; region: string }>(sql, params);
       const territories = result.map((r, index) => ({
         id: index + 1,
-        region_id: index + 1,
-        name: r.region
+        name: r.territory,
+        region: r.region
       }));
-      
-      if (region_id) {
-        const filtered = territories.filter(t => t.id === Number(region_id));
-        res.json(filtered);
-      } else {
-        res.json(territories);
-      }
+      res.json(territories);
     } catch (error) {
       console.error("Error fetching territories:", error);
       res.json([]);
     }
   });
 
-  // Get unique product categories
+  // Get product categories
   app.get("/api/categories", async (req, res) => {
     try {
-      const result = await query<{ product: string }>(
-        "SELECT DISTINCT product FROM sales WHERE product IS NOT NULL ORDER BY product"
+      const result = await query<{ name: string }>(
+        "SELECT DISTINCT name FROM raw.productcat WHERE deleted = false AND name IS NOT NULL ORDER BY name"
       );
       const categories = result.map((p, index) => ({
         id: index + 1,
-        name: p.product
+        name: p.name
       }));
       res.json(categories);
     } catch (error) {
@@ -73,141 +65,183 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
-  // Get sales facts with filters
+  // Get product groups from plans (for filter alignment)
+  app.get("/api/product-groups", async (req, res) => {
+    try {
+      const result = await query<{ product_group: string }>(
+        "SELECT DISTINCT product_group FROM mart.excel_plans_territories WHERE product_group IS NOT NULL ORDER BY product_group"
+      );
+      res.json(result.map((p, index) => ({
+        id: index + 1,
+        name: p.product_group
+      })));
+    } catch (error) {
+      console.error("Error fetching product groups:", error);
+      res.json([]);
+    }
+  });
+
+  // Main dashboard data - sales facts with all joins
   app.get("/api/sales-fact", async (req, res) => {
     try {
-      const { start_date, end_date, regions, categories } = req.query;
+      const { start_date, end_date, regions, territories, categories } = req.query;
       
-      let sql = "SELECT date, product, amount, region FROM sales WHERE 1=1";
+      let sql = `
+        SELECT 
+          ps.date_entered::date AS sale_date,
+          ps.amount,
+          pc.name AS category_name,
+          t.name AS team_name,
+          ttm.territory,
+          ttm.region
+        FROM raw.productsale ps
+        LEFT JOIN raw.product p ON ps.product_id = p.id
+        LEFT JOIN raw.productcat pc ON p.category_id = pc.id
+        LEFT JOIN raw.opportunities o ON ps.opportunity_id = o.id
+        LEFT JOIN raw.users u ON o.assigned_user_id = u.id
+        LEFT JOIN raw.teams t ON u.team_id = t.id
+        LEFT JOIN mart.territory_teams_mapping ttm ON t.name = ttm.team_name
+        WHERE ps.deleted = false
+      `;
       const params: any[] = [];
       let paramIndex = 1;
 
       if (start_date) {
-        sql += ` AND date >= $${paramIndex}`;
+        sql += ` AND ps.date_entered >= $${paramIndex}`;
         params.push(start_date);
         paramIndex++;
       }
 
       if (end_date) {
-        sql += ` AND date <= $${paramIndex}`;
+        sql += ` AND ps.date_entered <= $${paramIndex}`;
         params.push(end_date);
         paramIndex++;
       }
 
       if (regions) {
         const regionList = (regions as string).split(",");
-        sql += ` AND region = ANY($${paramIndex})`;
+        sql += ` AND ttm.region = ANY($${paramIndex})`;
         params.push(regionList);
+        paramIndex++;
+      }
+
+      if (territories) {
+        const territoryList = (territories as string).split(",");
+        sql += ` AND ttm.territory = ANY($${paramIndex})`;
+        params.push(territoryList);
         paramIndex++;
       }
 
       if (categories) {
         const categoryList = (categories as string).split(",");
-        sql += ` AND product = ANY($${paramIndex})`;
+        sql += ` AND pc.name = ANY($${paramIndex})`;
         params.push(categoryList);
         paramIndex++;
       }
 
-      sql += " ORDER BY date";
+      sql += " ORDER BY ps.date_entered";
 
-      const salesData = await query<{ date: string; product: string; amount: number; region: string }>(sql, params);
-      
-      // Transform to expected format
-      const result = salesData.map(row => ({
-        date: row.date,
-        territory_id: 1,
-        category_id: 1,
-        amount_rub: Number(row.amount),
-        region: row.region,
-        product: row.product
-      }));
-      
-      res.json(result);
+      const salesData = await query<any>(sql, params);
+      res.json(salesData);
     } catch (error) {
       console.error("Error fetching sales fact:", error);
       res.json([]);
     }
   });
 
-  // Get aggregated sales data for dashboard
+  // Aggregated summary for dashboard metrics
   app.get("/api/sales-summary", async (req, res) => {
     try {
-      const { start_date, end_date, regions, categories } = req.query;
+      const { start_date, end_date, regions, territories, categories } = req.query;
       
       let sql = `
         SELECT 
-          COALESCE(SUM(amount), 0) as total_fact,
-          COUNT(*) as record_count,
-          MIN(date) as min_date,
-          MAX(date) as max_date
-        FROM sales 
-        WHERE 1=1
+          COALESCE(SUM(ps.amount), 0) as total_fact
+        FROM raw.productsale ps
+        LEFT JOIN raw.product p ON ps.product_id = p.id
+        LEFT JOIN raw.productcat pc ON p.category_id = pc.id
+        LEFT JOIN raw.opportunities o ON ps.opportunity_id = o.id
+        LEFT JOIN raw.users u ON o.assigned_user_id = u.id
+        LEFT JOIN raw.teams t ON u.team_id = t.id
+        LEFT JOIN mart.territory_teams_mapping ttm ON t.name = ttm.team_name
+        WHERE ps.deleted = false
       `;
       const params: any[] = [];
       let paramIndex = 1;
 
       if (start_date) {
-        sql += ` AND date >= $${paramIndex}`;
+        sql += ` AND ps.date_entered >= $${paramIndex}`;
         params.push(start_date);
         paramIndex++;
       }
 
       if (end_date) {
-        sql += ` AND date <= $${paramIndex}`;
+        sql += ` AND ps.date_entered <= $${paramIndex}`;
         params.push(end_date);
         paramIndex++;
       }
 
       if (regions) {
         const regionList = (regions as string).split(",");
-        sql += ` AND region = ANY($${paramIndex})`;
+        sql += ` AND ttm.region = ANY($${paramIndex})`;
         params.push(regionList);
+        paramIndex++;
+      }
+
+      if (territories) {
+        const territoryList = (territories as string).split(",");
+        sql += ` AND ttm.territory = ANY($${paramIndex})`;
+        params.push(territoryList);
         paramIndex++;
       }
 
       if (categories) {
         const categoryList = (categories as string).split(",");
-        sql += ` AND product = ANY($${paramIndex})`;
+        sql += ` AND pc.name = ANY($${paramIndex})`;
         params.push(categoryList);
         paramIndex++;
       }
 
-      const result = await query<{ total_fact: string; record_count: string }>(sql, params);
+      const result = await query<{ total_fact: string }>(sql, params);
       
       res.json({
-        total_fact: Number(result[0]?.total_fact || 0),
-        record_count: Number(result[0]?.record_count || 0)
+        total_fact: Number(result[0]?.total_fact || 0)
       });
     } catch (error) {
       console.error("Error fetching sales summary:", error);
-      res.json({ total_fact: 0, record_count: 0 });
+      res.json({ total_fact: 0 });
     }
   });
 
-  // Get daily sales for chart
-  app.get("/api/sales-daily", async (req, res) => {
+  // Get sales plans from Excel import
+  app.get("/api/sales-plan", async (req, res) => {
     try {
-      const { start_date, end_date, regions, categories } = req.query;
+      const { year, month, regions, territories, product_groups } = req.query;
       
       let sql = `
         SELECT 
-          date,
-          SUM(amount) as daily_amount
-        FROM sales 
+          year,
+          month,
+          region,
+          territory,
+          product_group,
+          metric_type,
+          COALESCE(SUM(plan_value), 0) as plan_value
+        FROM mart.excel_plans_territories
         WHERE 1=1
       `;
       const params: any[] = [];
       let paramIndex = 1;
 
-      if (start_date) {
-        sql += ` AND date >= $${paramIndex}`;
-        params.push(start_date);
+      if (year) {
+        sql += ` AND year = $${paramIndex}`;
+        params.push(Number(year));
         paramIndex++;
       }
 
-      if (end_date) {
-        sql += ` AND date <= $${paramIndex}`;
-        params.push(end_date);
+      if (month) {
+        sql += ` AND month = $${paramIndex}`;
+        params.push(Number(month));
         paramIndex++;
       }
 
@@ -218,14 +252,145 @@ export async function registerRoutes(app: Express): Promise<Server> {
         paramIndex++;
       }
 
+      if (territories) {
+        const territoryList = (territories as string).split(",");
+        sql += ` AND territory = ANY($${paramIndex})`;
+        params.push(territoryList);
+        paramIndex++;
+      }
+
+      if (product_groups) {
+        const productList = (product_groups as string).split(",");
+        sql += ` AND product_group = ANY($${paramIndex})`;
+        params.push(productList);
+        paramIndex++;
+      }
+
+      sql += " GROUP BY year, month, region, territory, product_group, metric_type ORDER BY year, month";
+
+      const result = await query<any>(sql, params);
+      res.json(result);
+    } catch (error) {
+      console.error("Error fetching sales plan:", error);
+      res.json([]);
+    }
+  });
+
+  // Total plan for period
+  app.get("/api/plan-summary", async (req, res) => {
+    try {
+      const { year, month, regions, territories, product_groups, metric_type } = req.query;
+      
+      let sql = `
+        SELECT COALESCE(SUM(plan_value), 0) as total_plan
+        FROM mart.excel_plans_territories
+        WHERE 1=1
+      `;
+      const params: any[] = [];
+      let paramIndex = 1;
+
+      if (year) {
+        sql += ` AND year = $${paramIndex}`;
+        params.push(Number(year));
+        paramIndex++;
+      }
+
+      if (month) {
+        sql += ` AND month = $${paramIndex}`;
+        params.push(Number(month));
+        paramIndex++;
+      }
+
+      if (metric_type) {
+        sql += ` AND metric_type = $${paramIndex}`;
+        params.push(metric_type);
+        paramIndex++;
+      }
+
+      if (regions) {
+        const regionList = (regions as string).split(",");
+        sql += ` AND region = ANY($${paramIndex})`;
+        params.push(regionList);
+        paramIndex++;
+      }
+
+      if (territories) {
+        const territoryList = (territories as string).split(",");
+        sql += ` AND territory = ANY($${paramIndex})`;
+        params.push(territoryList);
+        paramIndex++;
+      }
+
+      if (product_groups) {
+        const productList = (product_groups as string).split(",");
+        sql += ` AND product_group = ANY($${paramIndex})`;
+        params.push(productList);
+        paramIndex++;
+      }
+
+      const result = await query<{ total_plan: string }>(sql, params);
+      res.json({ total_plan: Number(result[0]?.total_plan || 0) });
+    } catch (error) {
+      console.error("Error fetching plan summary:", error);
+      res.json({ total_plan: 0 });
+    }
+  });
+
+  // Daily sales for line chart
+  app.get("/api/sales-daily", async (req, res) => {
+    try {
+      const { start_date, end_date, regions, territories, categories } = req.query;
+      
+      let sql = `
+        SELECT 
+          ps.date_entered::date AS date,
+          SUM(ps.amount) as daily_amount
+        FROM raw.productsale ps
+        LEFT JOIN raw.product p ON ps.product_id = p.id
+        LEFT JOIN raw.productcat pc ON p.category_id = pc.id
+        LEFT JOIN raw.opportunities o ON ps.opportunity_id = o.id
+        LEFT JOIN raw.users u ON o.assigned_user_id = u.id
+        LEFT JOIN raw.teams t ON u.team_id = t.id
+        LEFT JOIN mart.territory_teams_mapping ttm ON t.name = ttm.team_name
+        WHERE ps.deleted = false
+      `;
+      const params: any[] = [];
+      let paramIndex = 1;
+
+      if (start_date) {
+        sql += ` AND ps.date_entered >= $${paramIndex}`;
+        params.push(start_date);
+        paramIndex++;
+      }
+
+      if (end_date) {
+        sql += ` AND ps.date_entered <= $${paramIndex}`;
+        params.push(end_date);
+        paramIndex++;
+      }
+
+      if (regions) {
+        const regionList = (regions as string).split(",");
+        sql += ` AND ttm.region = ANY($${paramIndex})`;
+        params.push(regionList);
+        paramIndex++;
+      }
+
+      if (territories) {
+        const territoryList = (territories as string).split(",");
+        sql += ` AND ttm.territory = ANY($${paramIndex})`;
+        params.push(territoryList);
+        paramIndex++;
+      }
+
       if (categories) {
         const categoryList = (categories as string).split(",");
-        sql += ` AND product = ANY($${paramIndex})`;
+        sql += ` AND pc.name = ANY($${paramIndex})`;
         params.push(categoryList);
         paramIndex++;
       }
 
-      sql += " GROUP BY date ORDER BY date";
+      sql += " GROUP BY ps.date_entered::date ORDER BY date";
 
       const result = await query<{ date: string; daily_amount: string }>(sql, params);
       
@@ -239,46 +404,52 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
-  // Get sales by region for pie chart
+  // Sales by region for pie chart
   app.get("/api/sales-by-region", async (req, res) => {
     try {
       const { start_date, end_date, categories } = req.query;
       
       let sql = `
         SELECT 
-          region,
-          SUM(amount) as total_amount
-        FROM sales 
-        WHERE region IS NOT NULL
+          ttm.region AS name,
+          SUM(ps.amount) as total_amount
+        FROM raw.productsale ps
+        LEFT JOIN raw.product p ON ps.product_id = p.id
+        LEFT JOIN raw.productcat pc ON p.category_id = pc.id
+        LEFT JOIN raw.opportunities o ON ps.opportunity_id = o.id
+        LEFT JOIN raw.users u ON o.assigned_user_id = u.id
+        LEFT JOIN raw.teams t ON u.team_id = t.id
+        LEFT JOIN mart.territory_teams_mapping ttm ON t.name = ttm.team_name
+        WHERE ps.deleted = false AND ttm.region IS NOT NULL
       `;
       const params: any[] = [];
       let paramIndex = 1;
 
       if (start_date) {
-        sql += ` AND date >= $${paramIndex}`;
+        sql += ` AND ps.date_entered >= $${paramIndex}`;
         params.push(start_date);
         paramIndex++;
       }
 
       if (end_date) {
-        sql += ` AND date <= $${paramIndex}`;
+        sql += ` AND ps.date_entered <= $${paramIndex}`;
         params.push(end_date);
         paramIndex++;
       }
 
       if (categories) {
         const categoryList = (categories as string).split(",");
-        sql += ` AND product = ANY($${paramIndex})`;
+        sql += ` AND pc.name = ANY($${paramIndex})`;
         params.push(categoryList);
         paramIndex++;
       }
 
-      sql += " GROUP BY region ORDER BY total_amount DESC";
+      sql += " GROUP BY ttm.region ORDER BY total_amount DESC";
 
-      const result = await query<{ region: string; total_amount: string }>(sql, params);
+      const result = await query<{ name: string; total_amount: string }>(sql, params);
       
       res.json(result.map(r => ({
-        name: r.region,
+        name: r.name,
         amount: Number(r.total_amount)
       })));
     } catch (error) {
@@ -287,60 +458,129 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
-  // Get sales by product for bar chart
-  app.get("/api/sales-by-product", async (req, res) => {
+  // Sales by territory for bar chart
+  app.get("/api/sales-by-territory", async (req, res) => {
     try {
-      const { start_date, end_date, regions } = req.query;
+      const { start_date, end_date, regions, categories } = req.query;
       
       let sql = `
         SELECT 
-          product,
-          SUM(amount) as total_amount
-        FROM sales 
-        WHERE product IS NOT NULL
+          ttm.territory AS name,
+          SUM(ps.amount) as total_amount
+        FROM raw.productsale ps
+        LEFT JOIN raw.product p ON ps.product_id = p.id
+        LEFT JOIN raw.productcat pc ON p.category_id = pc.id
+        LEFT JOIN raw.opportunities o ON ps.opportunity_id = o.id
+        LEFT JOIN raw.users u ON o.assigned_user_id = u.id
+        LEFT JOIN raw.teams t ON u.team_id = t.id
+        LEFT JOIN mart.territory_teams_mapping ttm ON t.name = ttm.team_name
+        WHERE ps.deleted = false AND ttm.territory IS NOT NULL
       `;
       const params: any[] = [];
       let paramIndex = 1;
 
       if (start_date) {
-        sql += ` AND date >= $${paramIndex}`;
+        sql += ` AND ps.date_entered >= $${paramIndex}`;
         params.push(start_date);
         paramIndex++;
       }
 
       if (end_date) {
-        sql += ` AND date <= $${paramIndex}`;
+        sql += ` AND ps.date_entered <= $${paramIndex}`;
         params.push(end_date);
         paramIndex++;
       }
 
       if (regions) {
         const regionList = (regions as string).split(",");
-        sql += ` AND region = ANY($${paramIndex})`;
+        sql += ` AND ttm.region = ANY($${paramIndex})`;
         params.push(regionList);
         paramIndex++;
       }
 
-      sql += " GROUP BY product ORDER BY total_amount DESC";
+      if (categories) {
+        const categoryList = (categories as string).split(",");
+        sql += ` AND pc.name = ANY($${paramIndex})`;
+        params.push(categoryList);
+        paramIndex++;
+      }
 
-      const result = await query<{ product: string; total_amount: string }>(sql, params);
+      sql += " GROUP BY ttm.territory ORDER BY total_amount DESC LIMIT 10";
+
+      const result = await query<{ name: string; total_amount: string }>(sql, params);
       
       res.json(result.map(r => ({
-        name: r.product,
+        name: r.name,
         amount: Number(r.total_amount)
       })));
     } catch (error) {
-      console.error("Error fetching sales by product:", error);
+      console.error("Error fetching sales by territory:", error);
       res.json([]);
     }
   });
 
-  // Sales plan endpoint (returns empty since no plan table exists)
-  app.get("/api/sales-plan", async (req, res) => {
-    res.json([]);
+  // Sales by category
+  app.get("/api/sales-by-category", async (req, res) => {
+    try {
+      const { start_date, end_date, regions, territories } = req.query;
+      
+      let sql = `
+        SELECT 
+          pc.name,
+          SUM(ps.amount) as total_amount
+        FROM raw.productsale ps
+        LEFT JOIN raw.product p ON ps.product_id = p.id
+        LEFT JOIN raw.productcat pc ON p.category_id = pc.id
+        LEFT JOIN raw.opportunities o ON ps.opportunity_id = o.id
+        LEFT JOIN raw.users u ON o.assigned_user_id = u.id
+        LEFT JOIN raw.teams t ON u.team_id = t.id
+        LEFT JOIN mart.territory_teams_mapping ttm ON t.name = ttm.team_name
+        WHERE ps.deleted = false AND pc.name IS NOT NULL
+      `;
+      const params: any[] = [];
+      let paramIndex = 1;
+
+      if (start_date) {
+        sql += ` AND ps.date_entered >= $${paramIndex}`;
+        params.push(start_date);
+        paramIndex++;
+      }
+
+      if (end_date) {
+        sql += ` AND ps.date_entered <= $${paramIndex}`;
+        params.push(end_date);
+        paramIndex++;
+      }
+
+      if (regions) {
+        const regionList = (regions as string).split(",");
+        sql += ` AND ttm.region = ANY($${paramIndex})`;
+        params.push(regionList);
+        paramIndex++;
+      }
+
+      if (territories) {
+        const territoryList = (territories as string).split(",");
+        sql += ` AND ttm.territory = ANY($${paramIndex})`;
+        params.push(territoryList);
+        paramIndex++;
+      }
+
+      sql += " GROUP BY pc.name ORDER BY total_amount DESC";
+
+      const result = await query<{ name: string; total_amount: string }>(sql, params);
+      
+      res.json(result.map(r => ({
+        name: r.name,
+        amount: Number(r.total_amount)
+      })));
+    } catch (error) {
+      console.error("Error fetching sales by category:", error);
+      res.json([]);
+    }
   });
 
-  // Health check endpoint
+  // Health check
   app.get("/api/health", async (req, res) => {
     const dbConnected = await testConnection();
     res.json({ 

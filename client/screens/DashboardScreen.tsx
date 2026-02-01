@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from "react";
+import React, { useState } from "react";
 import {
   StyleSheet,
   View,
@@ -12,7 +12,7 @@ import { useHeaderHeight } from "@react-navigation/elements";
 import { Feather } from "@expo/vector-icons";
 import { useQuery } from "@tanstack/react-query";
 import * as Haptics from "expo-haptics";
-import Svg, { G, Path, Circle, Line, Text as SvgText, Rect } from "react-native-svg";
+import Svg, { Path, Circle, Line } from "react-native-svg";
 
 import { ThemedText } from "@/components/ThemedText";
 import { MetricCard } from "@/components/MetricCard";
@@ -26,14 +26,14 @@ import {
   fetchRegions,
   fetchTerritories,
   fetchCategories,
-  fetchSalesFact,
-  fetchSalesPlan,
+  fetchSalesSummary,
+  fetchPlanSummary,
+  fetchDailySales,
+  fetchSalesByRegion,
+  fetchSalesByTerritory,
   DashboardFilters,
   formatCurrency,
-  SalesFact,
-  SalesPlan,
-  Territory,
-  ProductCategory,
+  formatPercent,
 } from "@/lib/supabase";
 
 const { width: SCREEN_WIDTH } = Dimensions.get("window");
@@ -46,14 +46,15 @@ export default function DashboardScreen() {
   const { theme } = useTheme();
 
   const now = new Date();
-  const startOfMonth = new Date(now.getFullYear(), now.getMonth(), 1);
+  const startOfYear = new Date(2026, 0, 1);
+  const endOfJan = new Date(2026, 0, 31);
 
   const [filters, setFilters] = useState<DashboardFilters>({
-    startDate: startOfMonth,
-    endDate: now,
-    regionId: null,
-    territoryIds: [],
-    categoryIds: [],
+    startDate: startOfYear,
+    endDate: endOfJan,
+    selectedRegions: [],
+    selectedTerritories: [],
+    selectedCategories: [],
   });
   const [showFilters, setShowFilters] = useState(false);
 
@@ -73,133 +74,79 @@ export default function DashboardScreen() {
   });
 
   const {
-    data: salesFact = [],
-    isLoading: isLoadingFact,
-    refetch: refetchFact,
+    data: salesSummary,
+    isLoading: isLoadingSales,
+    refetch: refetchSales,
   } = useQuery({
-    queryKey: ["/api/sales-fact", filters],
-    queryFn: () => fetchSalesFact(filters),
+    queryKey: ["/api/sales-summary", filters],
+    queryFn: () => fetchSalesSummary(filters),
   });
 
   const {
-    data: salesPlan = [],
+    data: planSummary,
     isLoading: isLoadingPlan,
     refetch: refetchPlan,
   } = useQuery({
-    queryKey: ["/api/sales-plan", filters],
-    queryFn: () => fetchSalesPlan(filters),
+    queryKey: ["/api/plan-summary", filters],
+    queryFn: () => fetchPlanSummary(filters),
   });
 
-  const isLoading = isLoadingFact || isLoadingPlan;
+  const { data: dailySales = [], refetch: refetchDaily } = useQuery({
+    queryKey: ["/api/sales-daily", filters],
+    queryFn: () => fetchDailySales(filters),
+  });
+
+  const { data: salesByRegion = [], refetch: refetchByRegion } = useQuery({
+    queryKey: ["/api/sales-by-region", filters],
+    queryFn: () => fetchSalesByRegion(filters),
+  });
+
+  const { data: salesByTerritory = [], refetch: refetchByTerritory } = useQuery({
+    queryKey: ["/api/sales-by-territory", filters],
+    queryFn: () => fetchSalesByTerritory(filters),
+  });
+
+  const isLoading = isLoadingSales || isLoadingPlan;
 
   const onRefresh = async () => {
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-    await Promise.all([refetchFact(), refetchPlan()]);
+    await Promise.all([
+      refetchSales(),
+      refetchPlan(),
+      refetchDaily(),
+      refetchByRegion(),
+      refetchByTerritory(),
+    ]);
   };
 
-  const totalFact = useMemo(
-    () => salesFact.reduce((sum, s) => sum + (s.amount_rub || 0), 0),
-    [salesFact]
-  );
-
-  const totalPlan = useMemo(
-    () => salesPlan.reduce((sum, s) => sum + (s.plan_amount_rub || 0), 0),
-    [salesPlan]
-  );
-
+  const totalFact = salesSummary?.total_fact || 0;
+  const totalPlan = planSummary?.total_plan || 0;
   const completionPercent = totalPlan > 0 ? (totalFact / totalPlan) * 100 : 0;
   const isPositive = completionPercent >= 100;
 
-  const dailyData = useMemo(() => {
-    const grouped: Record<string, { fact: number; plan: number }> = {};
-
-    salesFact.forEach((s) => {
-      const date = s.date.split("T")[0];
-      if (!grouped[date]) grouped[date] = { fact: 0, plan: 0 };
-      grouped[date].fact += s.amount_rub || 0;
-    });
-
-    const monthDays = new Set<string>();
-    const start = new Date(filters.startDate);
-    const end = new Date(filters.endDate);
-    for (let d = new Date(start); d <= end; d.setDate(d.getDate() + 1)) {
-      monthDays.add(d.toISOString().split("T")[0]);
-    }
-
-    const dailyPlanAmount =
-      totalPlan > 0 && monthDays.size > 0 ? totalPlan / monthDays.size : 0;
-
-    monthDays.forEach((date) => {
-      if (!grouped[date]) grouped[date] = { fact: 0, plan: 0 };
-      grouped[date].plan = dailyPlanAmount;
-    });
-
-    return Object.entries(grouped)
-      .sort(([a], [b]) => a.localeCompare(b))
-      .map(([date, values]) => ({ date, ...values }));
-  }, [salesFact, totalPlan, filters]);
-
-  const categoryData = useMemo(() => {
-    const grouped: Record<number, number> = {};
-    salesFact.forEach((s) => {
-      grouped[s.category_id] = (grouped[s.category_id] || 0) + (s.amount_rub || 0);
-    });
-
-    return Object.entries(grouped)
-      .map(([catId, amount]) => {
-        const category = categories.find((c) => c.id === Number(catId));
-        return {
-          id: Number(catId),
-          name: category?.name || `Категория ${catId}`,
-          amount,
-          percent: totalFact > 0 ? (amount / totalFact) * 100 : 0,
-        };
-      })
-      .sort((a, b) => b.amount - a.amount);
-  }, [salesFact, categories, totalFact]);
-
-  const territoryRanking = useMemo(() => {
-    const grouped: Record<number, number> = {};
-    salesFact.forEach((s) => {
-      grouped[s.territory_id] = (grouped[s.territory_id] || 0) + (s.amount_rub || 0);
-    });
-
-    return Object.entries(grouped)
-      .map(([terId, amount]) => {
-        const territory = territories.find((t) => t.id === Number(terId));
-        return {
-          id: Number(terId),
-          name: territory?.name || `Территория ${terId}`,
-          amount,
-        };
-      })
-      .sort((a, b) => b.amount - a.amount)
-      .slice(0, 5);
-  }, [salesFact, territories]);
-
-  const hasData = salesFact.length > 0 || salesPlan.length > 0;
+  const hasData = totalFact > 0 || totalPlan > 0;
 
   const renderLineChart = () => {
-    if (dailyData.length === 0) return null;
+    if (dailySales.length === 0) return null;
 
-    const maxValue = Math.max(
-      ...dailyData.map((d) => Math.max(d.fact, d.plan)),
-      1
-    );
+    const maxValue = Math.max(...dailySales.map((d) => d.amount), 1);
+    const dailyPlan = totalPlan > 0 && dailySales.length > 0 ? totalPlan / dailySales.length : 0;
+    const maxValueWithPlan = Math.max(maxValue, dailyPlan);
+    
     const padding = 40;
     const chartW = CHART_WIDTH - padding * 2;
     const chartH = CHART_HEIGHT - 40;
 
     const getX = (i: number) =>
-      padding + (i / Math.max(dailyData.length - 1, 1)) * chartW;
-    const getY = (val: number) => chartH - (val / maxValue) * (chartH - 20) + 10;
+      padding + (i / Math.max(dailySales.length - 1, 1)) * chartW;
+    const getY = (val: number) => chartH - (val / maxValueWithPlan) * (chartH - 20) + 10;
 
-    const factPath = dailyData
-      .map((d, i) => `${i === 0 ? "M" : "L"} ${getX(i)} ${getY(d.fact)}`)
+    const factPath = dailySales
+      .map((d, i) => `${i === 0 ? "M" : "L"} ${getX(i)} ${getY(d.amount)}`)
       .join(" ");
 
-    const planPath = dailyData
-      .map((d, i) => `${i === 0 ? "M" : "L"} ${getX(i)} ${getY(d.plan)}`)
+    const planPath = dailySales
+      .map((_, i) => `${i === 0 ? "M" : "L"} ${getX(i)} ${getY(dailyPlan)}`)
       .join(" ");
 
     return (
@@ -212,61 +159,40 @@ export default function DashboardScreen() {
           stroke={theme.border}
           strokeWidth={1}
         />
-        <Path
-          d={planPath}
-          stroke={theme.textSecondary}
-          strokeWidth={2}
-          fill="none"
-          strokeDasharray="5,5"
-        />
+        {totalPlan > 0 ? (
+          <Path
+            d={planPath}
+            stroke={theme.textSecondary}
+            strokeWidth={2}
+            fill="none"
+            strokeDasharray="5,5"
+          />
+        ) : null}
         <Path
           d={factPath}
           stroke={BrandColors.accent}
           strokeWidth={3}
           fill="none"
         />
-        {dailyData.length <= 10
-          ? dailyData.map((d, i) => (
+        {dailySales.length <= 15
+          ? dailySales.map((d, i) => (
               <Circle
                 key={i}
                 cx={getX(i)}
-                cy={getY(d.fact)}
+                cy={getY(d.amount)}
                 r={4}
                 fill={BrandColors.accent}
               />
             ))
           : null}
-        <View style={styles.legendRow}>
-          <View style={styles.legendItem}>
-            <View
-              style={[styles.legendDot, { backgroundColor: BrandColors.accent }]}
-            />
-            <ThemedText type="small" style={{ color: theme.textSecondary }}>
-              Факт
-            </ThemedText>
-          </View>
-          <View style={styles.legendItem}>
-            <View
-              style={[
-                styles.legendDot,
-                {
-                  backgroundColor: theme.textSecondary,
-                  borderStyle: "dashed",
-                },
-              ]}
-            />
-            <ThemedText type="small" style={{ color: theme.textSecondary }}>
-              План
-            </ThemedText>
-          </View>
-        </View>
       </Svg>
     );
   };
 
   const renderPieChart = () => {
-    if (categoryData.length === 0) return null;
+    if (salesByRegion.length === 0) return null;
 
+    const total = salesByRegion.reduce((sum, r) => sum + r.amount, 0);
     const size = 160;
     const cx = size / 2;
     const cy = size / 2;
@@ -283,9 +209,10 @@ export default function DashboardScreen() {
     ];
 
     let cumulativePercent = 0;
-    const slices = categoryData.map((cat, i) => {
+    const slices = salesByRegion.map((region, i) => {
+      const percent = total > 0 ? (region.amount / total) * 100 : 0;
       const startAngle = cumulativePercent * 3.6 - 90;
-      cumulativePercent += cat.percent;
+      cumulativePercent += percent;
       const endAngle = cumulativePercent * 3.6 - 90;
 
       const startRad = (startAngle * Math.PI) / 180;
@@ -300,11 +227,11 @@ export default function DashboardScreen() {
       const x4 = cx + innerRadius * Math.cos(startRad);
       const y4 = cy + innerRadius * Math.sin(startRad);
 
-      const largeArc = cat.percent > 50 ? 1 : 0;
+      const largeArc = percent > 50 ? 1 : 0;
 
       const d = `M ${x1} ${y1} A ${radius} ${radius} 0 ${largeArc} 1 ${x2} ${y2} L ${x3} ${y3} A ${innerRadius} ${innerRadius} 0 ${largeArc} 0 ${x4} ${y4} Z`;
 
-      return { d, color: colors[i % colors.length], ...cat };
+      return { d, color: colors[i % colors.length], name: region.name, percent, amount: region.amount };
     });
 
     return (
@@ -315,7 +242,7 @@ export default function DashboardScreen() {
           ))}
         </Svg>
         <View style={styles.pieLegend}>
-          {slices.slice(0, 5).map((slice, i) => (
+          {slices.slice(0, 6).map((slice, i) => (
             <View key={i} style={styles.pieLegendItem}>
               <View
                 style={[styles.legendDot, { backgroundColor: slice.color }]}
@@ -341,18 +268,16 @@ export default function DashboardScreen() {
   };
 
   const renderBarChart = () => {
-    if (territoryRanking.length === 0) return null;
+    if (salesByTerritory.length === 0) return null;
 
-    const maxAmount = Math.max(...territoryRanking.map((t) => t.amount), 1);
-    const barHeight = 28;
-    const gap = 8;
+    const maxAmount = Math.max(...salesByTerritory.map((t) => t.amount), 1);
 
     return (
       <View style={styles.barChartContainer}>
-        {territoryRanking.map((territory, i) => {
+        {salesByTerritory.slice(0, 5).map((territory, i) => {
           const barWidth = (territory.amount / maxAmount) * 100;
           return (
-            <View key={territory.id} style={styles.barRow}>
+            <View key={i} style={styles.barRow}>
               <ThemedText
                 type="small"
                 numberOfLines={1}
@@ -391,9 +316,9 @@ export default function DashboardScreen() {
   };
 
   const activeFiltersCount =
-    (filters.regionId ? 1 : 0) +
-    filters.territoryIds.length +
-    filters.categoryIds.length;
+    filters.selectedRegions.length +
+    filters.selectedTerritories.length +
+    filters.selectedCategories.length;
 
   return (
     <View style={[styles.container, { backgroundColor: theme.backgroundRoot }]}>
@@ -436,8 +361,8 @@ export default function DashboardScreen() {
                 style={styles.metricCard}
               />
               <MetricCard
-                title="% Исполнения"
-                value={`${completionPercent.toFixed(0)}%`}
+                title="% Исп."
+                value={formatPercent(completionPercent)}
                 type={isPositive ? "success" : "warning"}
                 icon={isPositive ? "check-circle" : "alert-circle"}
                 delay={200}
@@ -462,28 +387,30 @@ export default function DashboardScreen() {
                     Факт
                   </ThemedText>
                 </View>
-                <View style={styles.legendItem}>
-                  <View
-                    style={[
-                      styles.legendDot,
-                      { backgroundColor: theme.textSecondary },
-                    ]}
-                  />
-                  <ThemedText
-                    type="small"
-                    style={{ color: theme.textSecondary }}
-                  >
-                    План
-                  </ThemedText>
-                </View>
+                {totalPlan > 0 ? (
+                  <View style={styles.legendItem}>
+                    <View
+                      style={[
+                        styles.legendDot,
+                        { backgroundColor: theme.textSecondary },
+                      ]}
+                    />
+                    <ThemedText
+                      type="small"
+                      style={{ color: theme.textSecondary }}
+                    >
+                      План
+                    </ThemedText>
+                  </View>
+                ) : null}
               </View>
             </ChartCard>
 
-            <ChartCard title="Структура продаж" delay={400}>
+            <ChartCard title="Продажи по регионам" delay={400}>
               {renderPieChart()}
             </ChartCard>
 
-            <ChartCard title="Рейтинг территорий" delay={500}>
+            <ChartCard title="Топ территорий" delay={500}>
               {renderBarChart()}
             </ChartCard>
           </>
