@@ -5,12 +5,38 @@ import { query, testConnection } from "./db";
 export async function registerRoutes(app: Express): Promise<Server> {
   await testConnection();
 
-  // Debug: Check category mapping and sales sources
+  // Debug: Check table columns and data
   app.get("/api/debug/category-check", async (req, res) => {
     try {
       const { category, region } = req.query;
       const cat = category || 'Перчатки';
       const reg = region || 'Москва';
+      
+      // Check productsale columns
+      const psColumns = await query<{ column_name: string; data_type: string }>(
+        `SELECT column_name, data_type 
+         FROM information_schema.columns 
+         WHERE table_schema = 'raw' AND table_name = 'productsale'
+         ORDER BY ordinal_position`
+      );
+      
+      // Check opportunities columns
+      const oppColumns = await query<{ column_name: string; data_type: string }>(
+        `SELECT column_name, data_type 
+         FROM information_schema.columns 
+         WHERE table_schema = 'raw' AND table_name = 'opportunities'
+         ORDER BY ordinal_position`
+      );
+      
+      // Sample productsale record
+      const samplePS = await query<any>(
+        `SELECT * FROM raw.productsale LIMIT 1`
+      );
+      
+      // Sample opportunity record  
+      const sampleOpp = await query<any>(
+        `SELECT * FROM raw.opportunities WHERE sales_stage = 'Closed Won' LIMIT 1`
+      );
       
       // Check how many products are in sku_category_mapping for this category
       const skuMappingCount = await query<{ cnt: string }>(
@@ -60,6 +86,29 @@ export async function registerRoutes(app: Express): Promise<Server> {
         `SELECT DISTINCT o.sales_stage FROM raw.opportunities o LIMIT 20`
       );
       
+      // Get distinct opportunity_type values
+      const allOppTypes = await query<{ opportunity_type: string }>(
+        `SELECT DISTINCT o.opportunity_type FROM raw.opportunities o WHERE o.opportunity_type IS NOT NULL`
+      );
+      
+      // Check by opportunity_type for Closed Won
+      const salesByOppType = await query<{ opportunity_type: string; cnt: string; total: string }>(
+        `SELECT o.opportunity_type, COUNT(*) as cnt, SUM(ps.amount) as total
+         FROM raw.productsale ps
+         INNER JOIN raw.opportunities o ON ps.opportunity_id = o.id
+         LEFT JOIN raw.users u ON o.assigned_user_id = u.id
+         LEFT JOIN raw.teams t ON u.team_id = t.id
+         INNER JOIN mart.territory_teams_mapping ttm ON t.name = ttm.team_name
+         WHERE ps.deleted = false 
+           AND ps.date_entered >= '2026-01-01' 
+           AND ps.date_entered <= '2026-01-31'
+           AND ttm.region = $1
+           AND o.sales_stage = 'Closed Won'
+         GROUP BY o.opportunity_type
+         ORDER BY total DESC`,
+        [reg]
+      );
+      
       const allCategoriesTotal = await query<{ category_name: string; total: string }>(
         `SELECT scm.category_name, SUM(ps.amount) as total
          FROM raw.productsale ps
@@ -92,6 +141,12 @@ export async function registerRoutes(app: Express): Promise<Server> {
       );
       
       res.json({
+        psColumns: psColumns.map(c => c.column_name),
+        oppColumns: oppColumns.map(c => c.column_name),
+        samplePS: samplePS[0],
+        sampleOpp: sampleOpp[0],
+        allOppTypes: allOppTypes.map(o => o.opportunity_type),
+        salesByOppType,
         skuMappingProductCount: Number(skuMappingCount[0]?.cnt || 0),
         soldProductsInRegion: Number(soldProductsCount[0]?.cnt || 0),
         allSalesStages: allSalesStages.map(s => s.sales_stage),
