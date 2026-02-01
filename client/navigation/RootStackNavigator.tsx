@@ -17,11 +17,10 @@ export type RootStackParamList = {
 
 const Stack = createNativeStackNavigator<RootStackParamList>();
 
-function LogoutButton() {
-  const { logout } = useAuth();
+function LogoutButton({ onLogout }: { onLogout: () => void }) {
   return (
     <HeaderButton
-      onPress={logout}
+      onPress={onLogout}
       accessibilityLabel="Выйти"
     >
       <Feather name="log-out" size={22} color={Colors.light.primary} />
@@ -31,7 +30,7 @@ function LogoutButton() {
 
 export default function RootStackNavigator() {
   const screenOptions = useScreenOptions();
-  const { isAuthenticated, isLoading } = useAuth();
+  const { isAuthenticated, isLoading, logout } = useAuth();
 
   if (isLoading) {
     return (
@@ -49,7 +48,7 @@ export default function RootStackNavigator() {
           component={DashboardScreen}
           options={{
             headerTitle: () => <HeaderTitle title="ЛидерТекс" />,
-            headerRight: () => <LogoutButton />,
+            headerRight: () => <LogoutButton onLogout={logout} />,
           }}
         />
       ) : (
