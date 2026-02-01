@@ -243,6 +243,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       
       // Base query uses opportunities_audit for date filtering
       // Only counts deals that reached 'Shipment expectation' status during the period
+      // Uses aggregated territory mapping to avoid duplicates (one team = multiple territories)
       let sql = `
         SELECT 
           COALESCE(SUM(ps.amount), 0) as total_fact
@@ -252,7 +253,13 @@ export async function registerRoutes(app: Express): Promise<Server> {
         LEFT JOIN mart.sku_category_mapping scm ON p.id = scm.product_id
         LEFT JOIN raw.users u ON o.assigned_user_id = u.id
         LEFT JOIN raw.teams t ON u.team_id = t.id
-        INNER JOIN mart.territory_teams_mapping ttm ON t.name = ttm.team_name
+        LEFT JOIN (
+          SELECT team_name, 
+                 (array_agg(region))[1] as region,
+                 (array_agg(territory))[1] as territory
+          FROM mart.territory_teams_mapping
+          GROUP BY team_name
+        ) ttm ON t.name = ttm.team_name
         WHERE ps.deleted = false
           AND o.deleted = false
           AND o.sales_stage IN ('Shipment expectation', 'Order send', 'Closed Won')
@@ -454,6 +461,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       const { start_date, end_date, regions, territories, categories } = req.query;
       
       // Group by audit date (when deal reached Shipment expectation)
+      // Uses aggregated territory mapping to avoid duplicates
       let sql = `
         SELECT 
           oa.date_created::date AS date,
@@ -464,7 +472,13 @@ export async function registerRoutes(app: Express): Promise<Server> {
         LEFT JOIN mart.sku_category_mapping scm ON p.id = scm.product_id
         LEFT JOIN raw.users u ON o.assigned_user_id = u.id
         LEFT JOIN raw.teams t ON u.team_id = t.id
-        INNER JOIN mart.territory_teams_mapping ttm ON t.name = ttm.team_name
+        LEFT JOIN (
+          SELECT team_name, 
+                 (array_agg(region))[1] as region,
+                 (array_agg(territory))[1] as territory
+          FROM mart.territory_teams_mapping
+          GROUP BY team_name
+        ) ttm ON t.name = ttm.team_name
         INNER JOIN raw.opportunities_audit oa ON oa.parent_id = o.id 
           AND oa.after_value_string = 'Shipment expectation'
         WHERE ps.deleted = false
@@ -523,6 +537,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
   // Sales by region for pie chart
   // Uses opportunities_audit for date filtering
+  // Uses aggregated territory mapping to avoid duplicates
   app.get("/api/sales-by-region", async (req, res) => {
     try {
       const { start_date, end_date, categories } = req.query;
@@ -537,7 +552,13 @@ export async function registerRoutes(app: Express): Promise<Server> {
         LEFT JOIN mart.sku_category_mapping scm ON p.id = scm.product_id
         LEFT JOIN raw.users u ON o.assigned_user_id = u.id
         LEFT JOIN raw.teams t ON u.team_id = t.id
-        INNER JOIN mart.territory_teams_mapping ttm ON t.name = ttm.team_name
+        LEFT JOIN (
+          SELECT team_name, 
+                 (array_agg(region))[1] as region,
+                 (array_agg(territory))[1] as territory
+          FROM mart.territory_teams_mapping
+          GROUP BY team_name
+        ) ttm ON t.name = ttm.team_name
         WHERE ps.deleted = false AND ttm.region IS NOT NULL
           AND o.deleted = false
           AND o.sales_stage IN ('Shipment expectation', 'Order send', 'Closed Won')
@@ -580,6 +601,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
   // Sales by territory for bar chart
   // Uses opportunities_audit for date filtering
+  // Uses aggregated territory mapping to avoid duplicates
   app.get("/api/sales-by-territory", async (req, res) => {
     try {
       const { start_date, end_date, regions, categories } = req.query;
@@ -594,7 +616,13 @@ export async function registerRoutes(app: Express): Promise<Server> {
         LEFT JOIN mart.sku_category_mapping scm ON p.id = scm.product_id
         LEFT JOIN raw.users u ON o.assigned_user_id = u.id
         LEFT JOIN raw.teams t ON u.team_id = t.id
-        INNER JOIN mart.territory_teams_mapping ttm ON t.name = ttm.team_name
+        LEFT JOIN (
+          SELECT team_name, 
+                 (array_agg(region))[1] as region,
+                 (array_agg(territory))[1] as territory
+          FROM mart.territory_teams_mapping
+          GROUP BY team_name
+        ) ttm ON t.name = ttm.team_name
         WHERE ps.deleted = false AND ttm.territory IS NOT NULL
           AND o.deleted = false
           AND o.sales_stage IN ('Shipment expectation', 'Order send', 'Closed Won')
