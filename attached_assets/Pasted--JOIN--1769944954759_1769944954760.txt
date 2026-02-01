@@ -1,0 +1,74 @@
+## Инструкция по устранению дублирования данных при расчёте факта продаж
+
+### Проблема
+
+При JOIN таблицы `territory_teams_mapping` с `teams` происходит дублирование записей, потому что **одна команда (team) привязана к нескольким территориям**. Например:
+- "Отдел продаж - 214 Общий Москва" → 21 территория
+- "Отдел продаж - 210 Санкт-Петербург" → 15 территорий
+
+Это приводит к тому, что каждая продажа умножается на количество территорий команды.
+
+### Решение
+
+Вместо прямого JOIN:
+```sql
+-- ❌ НЕПРАВИЛЬНО - создаёт дубликаты
+INNER JOIN mart.territory_teams_mapping ttm ON t.name = ttm.team_name
+```
+
+Используйте подзапрос с агрегацией, который берёт только одну территорию/регион на команду:
+```sql
+-- ✅ ПРАВИЛЬНО - без дубликатов
+LEFT JOIN (
+  SELECT team_name, 
+         (array_agg(region))[1] as region,
+         (array_agg(territory))[1] as territory
+  FROM mart.territory_teams_mapping
+  GROUP BY team_name
+) ttm ON t.name = ttm.team_name
+```
+
+### Полный пример запроса факта
+
+```sql
+SELECT COALESCE(SUM(ps.amount), 0) as total_fact
+FROM raw.opportunities o
+INNER JOIN raw.productsale ps ON ps.opportunity_id = o.id
+INNER JOIN raw.product p ON ps.product_id = p.id
+INNER JOIN mart.sku_category_mapping scm ON p.id = scm.product_id
+LEFT JOIN raw.users u ON o.assigned_user_id = u.id
+LEFT JOIN raw.teams t ON u.team_id = t.id
+LEFT JOIN (
+  SELECT team_name, 
+         (array_agg(region))[1] as region,
+         (array_agg(territory))[1] as territory
+  FROM mart.territory_teams_mapping
+  GROUP BY team_name
+) ttm ON t.name = ttm.team_name
+WHERE ps.deleted = false
+  AND o.deleted = false
+  AND o.sales_stage IN ('Shipment expectation', 'Order send', 'Closed Won')
+  AND o.id IN (
+    SELECT parent_id FROM raw.opportunities_audit 
+    WHERE after_value_string = 'Shipment expectation'
+      AND date_created >= $1
+      AND date_created <= $2
+  )
+  -- Фильтры по региону/территории/категории
+  AND ttm.region = ANY($3)  -- если нужен фильтр по региону
+  AND scm.category_name = ANY($4)  -- если нужен фильтр по категории
+```
+
+### Применить ко всем функциям
+
+Эту замену нужно сделать во всех функциях, которые считают факт:
+1. `getFact` — общий факт
+2. `getDailyFact` — факт по дням
+3. `getRegionFact` — факт по регионам
+4. `getTerritoryFact` — факт по территориям
+
+### Проверка
+
+После исправления:
+- Москва + Перчатки (январь 2026): Факт ~21.15 млн ₽ ≈ План ~21.73 млн ₽
+- Общий факт должен уменьшиться примерно в 10 раз
